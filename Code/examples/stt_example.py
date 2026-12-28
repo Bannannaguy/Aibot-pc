@@ -1,7 +1,7 @@
 """Transcribe an audio file with Whisper.
 
 Run:
-    .venv/bin/python Code/examples/stt_example.py path/to/audio.wav
+    .\.venv\Scripts\python.exe Code/examples/stt_example.py path\to\audio.wav
 """
 
 import sys
@@ -14,7 +14,7 @@ import server  # noqa: E402
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: .venv/bin/python Code/examples/stt_example.py audio.wav")
+        print("Usage: .\.venv\Scripts\python.exe Code/examples/stt_example.py audio.wav")
         return
 
     audio_path = sys.argv[1]

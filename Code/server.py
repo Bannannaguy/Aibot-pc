@@ -1,15 +1,11 @@
-#!/usr/bin/env python3
 r"""Nova server: one easy place to find all the main functions.
 
 This file is like an Arduino library's main header: you import `server` and
 call simple functions to talk to Ollama, use memories, use mood, and use
 speech-to-text (Whisper) or text-to-speech (Piper).
 
-Run the web server (Windows):
+Run the web server (Windows PowerShell):
     .\.venv\Scripts\python.exe Code\server.py
-
-Run the web server (Linux):
-    .venv/bin/python Code/server.py
 
 Or use it from another Python file (Arduino-style function names):
     import sys
@@ -273,7 +269,7 @@ def transcribe(audio_path):
 
 
 def record_audio(output_path, seconds=5):
-    """Record from the microphone to a WAV file (arecord on Linux, MCI on Windows)."""
+    """Record from the microphone to a WAV file using the Windows MCI API."""
     return stt.record_audio(output_path, seconds=seconds)
 
 

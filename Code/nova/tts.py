@@ -3,7 +3,7 @@
 TTS means "Text To Speech": it turns written words into spoken audio.
 This module uses the Piper Python package and a voice model file (for example
 `voices/glados/glados_piper_medium.onnx`) to create a WAV sound file, then
-plays it with aplay (or paplay).
+plays it using Windows audio.
 
 Easy functions in this file:
     Piper_start()                       -> load the Piper voice model
@@ -17,8 +17,6 @@ takes a moment and uses memory.
 
 import io
 import os
-import shutil
-import subprocess
 import tempfile
 import threading
 import wave
@@ -115,45 +113,19 @@ def synthesize_to_bytes(text):
 
 
 def play_wav(path):
-    """Play a WAV file through the speakers.
+    """Play a WAV file through the speakers using Windows built-in audio.
 
-    On Windows it uses the built-in winsound module. On Linux it tries aplay
-    (ALSA, common on Raspberry Pi), then paplay (PulseAudio).
-    Returns True if a player command ran, False if no player was found.
+    Returns True if playback succeeded, False otherwise.
     """
     path = str(path)
+    try:
+        import winsound
 
-    # Windows: use the standard-library winsound player (WAV only).
-    if os.name == "nt":
-        try:
-            import winsound
-
-            winsound.PlaySound(path, winsound.SND_FILENAME)
-            return True
-        except Exception as exc:
-            print(f"Warning: could not play audio with winsound: {exc}")
-            # Fall through to command-line players if available.
-
-    # shutil.which() finds a command on PATH, or returns None if missing.
-    for command in ("aplay", "paplay"):
-        player = shutil.which(command)
-        if not player:
-            continue
-        if command == "aplay":
-            args = [player, "-q", path]  # -q = quiet (no extra text output)
-        else:
-            args = [player, path]
-        try:
-            result = subprocess.run(args, check=False)
-            if result.returncode == 0:
-                return True
-        except OSError as exc:
-            print(f"Warning: could not play audio with {command}: {exc}")
-    if os.name == "nt":
-        print("Warning: could not play audio. WAV playback requires Windows audio support.")
-    else:
-        print("Warning: no audio player found (install alsa-utils for aplay).")
-    return False
+        winsound.PlaySound(path, winsound.SND_FILENAME)
+        return True
+    except Exception as exc:
+        print(f"Warning: could not play audio with winsound: {exc}")
+        return False
 
 
 def speak(text, output_path=None, play=True):

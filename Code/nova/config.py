@@ -30,15 +30,11 @@ if not VOICE_FILE.is_absolute():
     VOICE_FILE = PROJECT_DIR / VOICE_FILE
 
 # Speech-to-text settings for faster-whisper.
-# "base" is a good balance of speed and accuracy on a Raspberry Pi.
+# "base" is a good balance of speed and accuracy on a typical PC.
 WHISPER_MODEL = os.environ.get("NOVA_WHISPER_MODEL", "base")
 WHISPER_DEVICE = os.environ.get("NOVA_WHISPER_DEVICE", "cpu")
-# int8 uses less RAM and is faster on the Pi CPU.
+# int8 uses less RAM and is faster on CPU.
 WHISPER_COMPUTE_TYPE = os.environ.get("NOVA_WHISPER_COMPUTE_TYPE", "int8")
-
-# Optional microphone device name for Linux/ALSA arecord (for example "plughw:1,0").
-# Leave unset to use the system default recording device. (Windows uses the default mic.)
-RECORD_DEVICE = os.environ.get("NOVA_RECORD_DEVICE") or None
 
 # Folder where microphone recordings are saved by default.
 RECORDINGS_DIR = CODE_DIR / "recordings"
@@ -58,7 +54,7 @@ def _parse_keep_alive(value):
 # os.environ.get(name, fallback) reads an optional environment variable.
 # The old AIBOT_* names are still accepted so existing launch scripts keep
 # working after the rename to NOVA_*.
-MODEL = os.environ.get("NOVA_MODEL", os.environ.get("AIBOT_MODEL", "qwen2.5:3b"))
+MODEL = os.environ.get("NOVA_MODEL", os.environ.get("AIBOT_MODEL", "gemma4:e4b-it-qat"))
 DECISION_MODEL = os.environ.get("NOVA_DECISION_MODEL", "qwen2.5:0.5b")
 HOST = os.environ.get("NOVA_HOST", os.environ.get("AIBOT_HOST", "127.0.0.1"))
 PORT = int(os.environ.get("NOVA_PORT", os.environ.get("AIBOT_PORT", "8765")))

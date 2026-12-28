@@ -1,11 +1,7 @@
-#!/usr/bin/env python3
 r"""Nova main entry point.
 
-Run (Windows):
+Run (Windows PowerShell):
     .\.venv\Scripts\python.exe Code\main.py
-
-Run (Linux):
-    .venv/bin/python Code/main.py
 
 Then open http://127.0.0.1:8765 in a browser.
 

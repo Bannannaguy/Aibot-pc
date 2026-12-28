@@ -7,8 +7,8 @@ Easy functions in this file:
     Whisper_transcribe(path)         -> turn an audio file into text
     Whisper_listen(path=None, secs)  -> record (optional) then transcribe
 
-Recording uses arecord on Linux (ALSA) and the built-in Windows MCI API on
-Windows, so no extra Python recording package is required.
+Recording uses the built-in Windows MCI API, so no extra Python recording
+package is required.
 
 The Whisper model is loaded only the first time it is needed because it takes
 a few seconds and uses RAM.
@@ -17,7 +17,6 @@ a few seconds and uses RAM.
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -117,7 +116,7 @@ def _record_audio_windows(output_path, seconds=5):
 
 
 def record_audio(output_path, seconds=5):
-    """Record from the microphone into a WAV file.
+    """Record from the microphone into a WAV file using the Windows MCI API.
 
     Args:
         output_path: Where to save the recording (str or Path).
@@ -127,39 +126,10 @@ def record_audio(output_path, seconds=5):
         Path to the recorded WAV file.
 
     Whisper likes 16 kHz (16000 samples/sec), mono (1 channel), 16-bit audio.
-    On Linux this uses `arecord` (ALSA). On Windows this uses the built-in MCI API.
     """
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    if sys.platform.startswith("win"):
-        return _record_audio_windows(output_path, seconds=seconds)
-
-    arecord = shutil.which("arecord")
-    if not arecord:
-        raise RuntimeError(
-            "arecord was not found. On Linux install it with: sudo apt install alsa-utils"
-        )
-
-    # Build the command as a list of separate arguments (safer than a shell
-    # string because file names with spaces work correctly).
-    command = [
-        arecord,
-        "-q",                 # quiet (no extra status text)
-        "-f", "S16_LE",       # format: signed 16-bit little-endian
-        "-r", "16000",        # sample rate: 16000 Hz
-        "-c", "1",            # channels: mono
-        "-d", str(int(seconds)),  # duration in seconds
-    ]
-    if config.RECORD_DEVICE:
-        command.extend(["-D", config.RECORD_DEVICE])
-    command.append(str(output_path))
-
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        detail = (result.stderr or "").strip()
-        raise RuntimeError(f"arecord failed: {detail or result.returncode}")
-    return output_path
+    return _record_audio_windows(output_path, seconds=seconds)
 
 
 def _read_wav(audio_path):
@@ -191,7 +161,7 @@ def _read_wav(audio_path):
     else:
         raise RuntimeError(
             f"Unsupported WAV sample width: {sample_width} bytes. "
-            "Use 16-bit PCM audio (arecord default)."
+            "Use a 16-bit PCM WAV file."
         )
 
     # Stereo has left/right samples alternating. Average them into one channel.

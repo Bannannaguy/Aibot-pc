@@ -6,7 +6,6 @@ Easy named functions in this file:
 """
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -63,13 +62,15 @@ def stream_chat(messages):
     the caller as soon as Ollama sends it, so the web page can show text while
     the model is still writing.
     """
-    for chunk in client.chat(
-        model=config.MODEL,
-        messages=messages,
-        stream=True,
-        keep_alive=config.KEEP_ALIVE,
-        options=config.MODEL_OPTIONS,
-    ):
+    payload = {
+        "model": config.MODEL,
+        "messages": messages,
+        "think": False,
+        "stream": True,
+        "keep_alive": config.KEEP_ALIVE,
+        "options": config.MODEL_OPTIONS,
+    }
+    for chunk in client.chat(**payload):
         delta = chunk.get("message", {}).get("content", "")
         if delta:
             yield delta
@@ -141,22 +142,18 @@ def _launch_ollama_server():
     print("Starting Ollama server in the background...")
     try:
         # Popen starts a program without waiting for it to finish. Sending its
-        # output to DEVNULL hides noisy logs. On POSIX we detach with
-        # start_new_session; on Windows we use creation flags so it keeps running.
+        # output to DEVNULL hides noisy logs. Windows creation flags detach it
+        # so it keeps running after this Python script ends.
+        creationflags = 0
+        creationflags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        creationflags |= getattr(subprocess, "DETACHED_PROCESS", 0)
+        creationflags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
         popen_kwargs = {
             "stdout": subprocess.DEVNULL,
             "stderr": subprocess.DEVNULL,
         }
-        if os.name == "nt":
-            creationflags = 0
-            creationflags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            creationflags |= getattr(subprocess, "DETACHED_PROCESS", 0)
-            creationflags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            if creationflags:
-                popen_kwargs["creationflags"] = creationflags
-        else:
-            popen_kwargs["start_new_session"] = True
-
+        if creationflags:
+            popen_kwargs["creationflags"] = creationflags
         subprocess.Popen([ollama_program, "serve"], **popen_kwargs)
         return True
     except OSError as exc:

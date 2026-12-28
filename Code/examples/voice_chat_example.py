@@ -1,7 +1,7 @@
 """Full voice turn: audio file -> Whisper -> Ollama -> Piper.
 
 Run:
-    .venv/bin/python Code/examples/voice_chat_example.py path/to/question.wav
+    .\.venv\Scripts\python.exe Code/examples/voice_chat_example.py path\to\question.wav
 """
 
 import sys
@@ -15,7 +15,7 @@ import server  # noqa: E402
 def main():
     if len(sys.argv) < 2:
         print(
-            "Usage: .venv/bin/python Code/examples/voice_chat_example.py "
+            "Usage: .\.venv\Scripts\python.exe Code/examples/voice_chat_example.py "
             "question.wav"
         )
         return

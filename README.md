@@ -3,7 +3,7 @@
 Nova is a local AI workshop companion that runs on your own hardware.
 It chats through a browser-based sci-fi interface, keeps categorized memories
 and a persistent mood, and can listen and talk using local speech models.
-It works on Windows and Linux (including Raspberry Pi) using Ollama,
+It runs on Windows using Ollama,
 faster-whisper, and Piper.
 
 For a summary of this first release, see [RELEASE_NOTES.md](./RELEASE_NOTES.md).
@@ -22,11 +22,11 @@ For a summary of this first release, see [RELEASE_NOTES.md](./RELEASE_NOTES.md).
 
 ## Requirements
 
-- Python 3.10+ (Windows or Linux)
+- Python 3.10+ (Windows)
 - [Ollama](https://ollama.com/) installed and running, with the chat and decision models pulled:
 
 ```powershell
-ollama pull qwen2.5:3b
+ollama pull gemma4:e4b-it-qat
 ollama pull qwen2.5:0.5b
 ```
 
@@ -42,19 +42,6 @@ py -3 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install httpx ollama piper-tts faster-whisper
 ```
-
-## Install (Linux / Raspberry Pi)
-
-```bash
-sudo apt update
-sudo apt install -y git python3-venv python3-pip alsa-utils
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install httpx ollama piper-tts faster-whisper
-```
-
-`alsa-utils` provides `arecord`/`aplay` on Linux. Windows uses built-in audio APIs.
 
 ## Run (Windows)
 
@@ -75,19 +62,13 @@ to the LAN). To use the simple terminal chat loop instead of the web interface:
 .\.venv\Scripts\python.exe Code\server.py
 ```
 
-## Run (Linux / Raspberry Pi)
-
-```bash
-.venv/bin/python Code/main.py
-```
-
 ## Configuration
 
 Set environment variables before starting Nova:
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `NOVA_MODEL` | `qwen2.5:3b` | Ollama chat model |
+| `NOVA_MODEL` | `gemma4:e4b-it-qat` | Ollama chat model |
 | `NOVA_DECISION_MODEL` | `qwen2.5:0.5b` | Model used to classify ambiguous memories |
 | `NOVA_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN access) |
 | `NOVA_PORT` | `8765` | Web server port |
@@ -97,7 +78,6 @@ Set environment variables before starting Nova:
 | `NOVA_WHISPER_MODEL` | `base` | faster-whisper model size or name |
 | `NOVA_WHISPER_DEVICE` | `cpu` | Whisper device |
 | `NOVA_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
-| `NOVA_RECORD_DEVICE` | system default | Optional Linux `arecord` microphone device (ignored on Windows) |
 
 Legacy `AIBOT_MODEL`, `AIBOT_HOST`, and `AIBOT_PORT` variables are still
 accepted.
@@ -106,12 +86,6 @@ Example (Windows PowerShell):
 
 ```powershell
 $env:NOVA_HOST="0.0.0.0"; $env:NOVA_WHISPER_MODEL="tiny.en"; .\.venv\Scripts\python.exe Code\main.py
-```
-
-Example (Linux):
-
-```bash
-NOVA_HOST=0.0.0.0 NOVA_WHISPER_MODEL=tiny.en .venv/bin/python Code/main.py
 ```
 
 ## Web interface
@@ -153,11 +127,11 @@ manually with `POST /api/mood` using `{"mood": 0}` or `{"delta": 1}`.
 
 ## Voice
 
-- **Speech-to-text** uses faster-whisper. Microphone recordings use `arecord`
+- **Speech-to-text** uses faster-whisper. Microphone recordings use the built-in Windows MCI API
   at 16 kHz mono, and non-WAV files are converted with `ffmpeg` when it is
   installed. The first run downloads the Whisper model.
 - **Text-to-speech** uses Piper with the configured voice file and plays audio
-  through `aplay` or `paplay`.
+  through the built-in Windows `winsound` player.
 
 From the web interface, use **MIC** and **VOICE**. From Python:
 
@@ -211,9 +185,6 @@ discovered and started automatically. Starter templates are included:
 To create one, copy a template, remove the leading underscore, edit `name`,
 `description`, and set `enabled = True`, then restart Nova:
 
-```bash
-cp Code/nova/modules/_template_piper_tts.py Code/nova/modules/piper_tts.py
-```
 
 Files starting with `_` are ignored by the loader. Every module uses the same
 lifecycle: `setup(app)`, `start()`, `stop()`, and `status()`. Modules can call
@@ -271,20 +242,7 @@ python -m pip install httpx ollama piper-tts faster-whisper
 .\.venv\Scripts\python.exe Code\main.py
 ```
 
-## Examples (Linux / Raspberry Pi)
-
-```bash
-sudo apt update
-sudo apt install -y git python3-venv python3-pip alsa-utils
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install httpx ollama piper-tts faster-whisper
-.venv/bin/python Code/main.py
-```
-
 On Windows, microphone recording uses the built-in MCI API and playback uses `winsound`.
-On Linux, STT uses `arecord` and TTS uses `aplay` (from `alsa-utils`).
 The default Piper voice is `voices/glados/glados_piper_medium.onnx`; change it
 with the `NOVA_VOICE` environment variable.
 
@@ -307,4 +265,3 @@ server.Piper_speak(reply)
 
 heard, reply = server.listen_and_reply("question.wav")
 ```
-

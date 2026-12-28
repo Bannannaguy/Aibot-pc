@@ -1,7 +1,7 @@
 """Ask Nova one question and print the reply.
 
 Run:
-    .venv/bin/python Code/examples/chat_example.py
+    .\.venv\Scripts\python.exe Code/examples/chat_example.py
 """
 
 import sys

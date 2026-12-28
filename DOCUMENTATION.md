@@ -1,6 +1,6 @@
 # Nova Library Documentation
 
-Nova is a local AI assistant for a Raspberry Pi. You can run it as a web app,
+Nova is a local AI assistant for Windows. You can run it as a web app,
 or import it from your own Python scripts like an Arduino library.
 
 All of the main functions live in **`Code/server.py`**. The named Arduino-style
@@ -18,10 +18,10 @@ The examples below use those named functions.
 
 ### Run the web interface
 
-```bash
-.venv/bin/python Code/main.py
+```powershell
+.\.venv\Scripts\python.exe Code\main.py
 # or
-.venv/bin/python Code/server.py
+.\.venv\Scripts\python.exe Code\server.py
 ```
 
 Then open `http://127.0.0.1:8765` in a browser.
@@ -71,14 +71,8 @@ server.Piper_play("out.wav")      # play an existing WAV
 
 Text-to-speech uses **Piper**, and speech-to-text uses **faster-whisper**:
 
-```bash
-.venv/bin/pip install httpx ollama piper-tts faster-whisper
-```
-
-The microphone and speaker tools come from ALSA on Raspberry Pi OS:
-
-```bash
-sudo apt install alsa-utils
+```powershell
+.\.venv\Scripts\python.exe -m pip install httpx ollama piper-tts faster-whisper
 ```
 
 ---
@@ -315,7 +309,7 @@ server.Piper_save("Saved audio", "output.wav")
 
 #### `server.Piper_play(path)`
 
-Plays an existing WAV file (`winsound` on Windows, `aplay`/`paplay` on Linux).
+Plays an existing WAV file using the built-in Windows `winsound` player.
 
 ```python
 server.Piper_play("output.wav")
@@ -335,7 +329,7 @@ server.Whisper_start()
 
 #### `server.Whisper_record(output_path=None, seconds=5)`
 
-Records from the microphone into a 16 kHz mono WAV file (`arecord` on Linux, built-in Windows MCI on Windows).
+Records from the microphone into a 16 kHz mono WAV file using the built-in Windows MCI API.
 
 With no `output_path`, it saves to `Code/recordings/recording.wav` and returns
 the path.
@@ -453,7 +447,7 @@ Set environment variables before starting Nova:
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `NOVA_MODEL` | `qwen2.5:3b` | Main Ollama chat model |
+| `NOVA_MODEL` | `gemma4:e4b-it-qat` | Main Ollama chat model |
 | `NOVA_DECISION_MODEL` | `qwen2.5:0.5b` | Small model for ambiguous memories |
 | `NOVA_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN) |
 | `NOVA_PORT` | `8765` | Web server port |
@@ -463,12 +457,11 @@ Set environment variables before starting Nova:
 | `NOVA_WHISPER_MODEL` | `base` | faster-whisper model size/name |
 | `NOVA_WHISPER_DEVICE` | `cpu` | Whisper device |
 | `NOVA_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
-| `NOVA_RECORD_DEVICE` | system default | Linux `arecord` microphone device (ignored on Windows) |
 
-Example:
+Example (PowerShell):
 
-```bash
-NOVA_HOST=0.0.0.0 NOVA_WHISPER_MODEL=tiny.en .venv/bin/python Code/main.py
+```powershell
+$env:NOVA_HOST="0.0.0.0"; $env:NOVA_WHISPER_MODEL="tiny.en"; .\.venv\Scripts\python.exe Code\main.py
 ```
 
 Windows PowerShell example:
@@ -487,7 +480,7 @@ Modulino modules: small files with the same lifecycle.
 Files starting with `_` (for example `_template.py`) are templates and are
 ignored. To create a real module:
 
-```bash
+```powershell
 cp Code/nova/modules/_template.py Code/nova/modules/my_module.py
 ```
 
@@ -539,10 +532,9 @@ Ready-to-run scripts live in `Code/examples/`:
 
 Run one from the project folder:
 
-```bash
-.\\.venv\\Scripts\\python.exe Code\\examples\\chat_example.py (Windows) or .venv/bin/python Code/examples/chat_example.py (Linux)
-.venv/bin/python Code/examples/stt_example.py recording.wav
-.venv/bin/python Code/examples/arduino_style_example.py
+```powershell
+.\.venv\Scripts\python.exe Code\examples\\stt_example.py recording.wav
+.\.venv\Scripts\python.exe Code\examples\\arduino_style_example.py
 ```
 
 ---
@@ -553,30 +545,21 @@ Run one from the project folder:
 Set `NOVA_VOICE` to the full path of your `.onnx` voice file, or put it at
 `voices/glados/glados_piper_medium.onnx`.
 
-**`arecord` or `aplay` not found (Linux)**
-Install ALSA tools:
-
-```bash
-sudo apt install alsa-utils
-```
-
-**No microphone capture device**  
-On Linux, check `arecord -l`. If the mic is not the default device, set
-`NOVA_RECORD_DEVICE` (for example `plughw:1,0`).
+**Microphone not working**  
+Check Windows microphone privacy/settings and make sure the default recording device is active.
 
 **Whisper first run is slow**  
 The first transcription downloads the Whisper model. After that it is cached.
 For a faster/smaller model use:
 
-```bash
-NOVA_WHISPER_MODEL=tiny.en .\\.venv\\Scripts\\python.exe Code\\examples\\stt_example.py (Windows) / .venv/bin/python ... (Linux)
+```powershell
+$env:NOVA_WHISPER_MODEL="tiny.en"; .\.venv\Scripts\python.exe Code\main.py
 ```
 
 **Ollama connection error**  
 Make sure Ollama is running and the model is pulled:
 
-```bash
-ollama serve
-ollama pull qwen2.5:3b
+```powershell
+ollama pull gemma4:e4b-it-qat
 ollama pull qwen2.5:0.5b
 ```
