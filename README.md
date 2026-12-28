@@ -1,16 +1,19 @@
-# Aibot-pi — Knox v1.0.5
+# Aibot-pc - Nova v1.0.0
 
-Knox is a local AI workshop companion built from scratch for a Raspberry Pi 5.
+Nova is a local AI workshop companion that runs on your own hardware.
 It chats through a browser-based sci-fi interface, keeps categorized memories
 and a persistent mood, and can listen and talk using local speech models.
-Everything runs on your own hardware through Ollama, faster-whisper, and Piper.
+It works on Windows and Linux (including Raspberry Pi) using Ollama,
+faster-whisper, and Piper.
+
+For a summary of this first release, see [RELEASE_NOTES.md](./RELEASE_NOTES.md).
 
 ## Features
 
 - **Local chat** with Ollama, streaming replies as they are generated
 - **Sci-fi web interface** with mood indicator, voice controls, and memory viewer
 - **Automatic memories** in five categories with a rolling 10-entry short-term store
-- **Persistent mood** from `-5` (mad) to `+5` (happy) that shapes Knox's tone
+- **Persistent mood** from `-5` (mad) to `+5` (happy) that shapes Nova's tone
 - **Voice input** with Whisper speech-to-text and a microphone button
 - **Voice output** with Piper text-to-speech and a VOICE toggle
 - **Editable system prompt** stored in a plain text file
@@ -19,19 +22,28 @@ Everything runs on your own hardware through Ollama, faster-whisper, and Piper.
 
 ## Requirements
 
-- Raspberry Pi 5 with python 3
-- [Ollama](https://ollama.com/) with the chat and decision models pulled:
+- Python 3.10+ (Windows or Linux)
+- [Ollama](https://ollama.com/) installed and running, with the chat and decision models pulled:
 
-```bash
+```powershell
 ollama pull qwen2.5:3b
 ollama pull qwen2.5:0.5b
 ```
 
 - A Piper voice model at `voices/glados/glados_piper_medium.onnx`
-  (or set `KNOX_VOICE` to another `.onnx` file)
-- ALSA tools for the microphone and speakers
+  (or set `NOVA_VOICE` to another `.onnx` file)
+- A working microphone/speakers for voice features (optional)
 
-## Install
+## Install (Windows / PowerShell)
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install httpx ollama piper-tts faster-whisper
+```
+
+## Install (Linux / Raspberry Pi)
 
 ```bash
 sudo apt update
@@ -39,58 +51,72 @@ sudo apt install -y git python3-venv python3-pip alsa-utils
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install piper-tts faster-whisper
+python -m pip install httpx ollama piper-tts faster-whisper
 ```
 
-## Run
+`alsa-utils` provides `arecord`/`aplay` on Linux. Windows uses built-in audio APIs.
+
+## Run (Windows)
+
+```powershell
+.\.venv\Scripts\python.exe Code\main.py
+```
+
+Open `http://127.0.0.1:8765` in a browser (or `http://<pc-ip>:8765` if bound
+to the LAN). To use the simple terminal chat loop instead of the web interface:
+
+```powershell
+.\.venv\Scripts\python.exe Code\main.py --chat
+```
+
+`Code/server.py` also starts the web interface when run directly:
+
+```powershell
+.\.venv\Scripts\python.exe Code\server.py
+```
+
+## Run (Linux / Raspberry Pi)
 
 ```bash
 .venv/bin/python Code/main.py
 ```
 
-Open `http://127.0.0.1:8765` in a browser (or `http://<pi-ip>:8765` if bound
-to the LAN). To use the simple terminal chat loop instead of the web interface:
-
-```bash
-.venv/bin/python Code/main.py --chat
-```
-
-`Code/server.py` also starts the web interface when run directly:
-
-```bash
-.venv/bin/python Code/server.py
-```
-
 ## Configuration
 
-Set environment variables before starting Knox:
+Set environment variables before starting Nova:
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `KNOX_MODEL` | `qwen2.5:3b` | Ollama chat model |
-| `KNOX_DECISION_MODEL` | `qwen2.5:0.5b` | Model used to classify ambiguous memories |
-| `KNOX_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN access) |
-| `KNOX_PORT` | `8765` | Web server port |
+| `NOVA_MODEL` | `qwen2.5:3b` | Ollama chat model |
+| `NOVA_DECISION_MODEL` | `qwen2.5:0.5b` | Model used to classify ambiguous memories |
+| `NOVA_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN access) |
+| `NOVA_PORT` | `8765` | Web server port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
 | `OLLAMA_KEEP_ALIVE` | `-1` | How long Ollama keeps models loaded (`-1` = forever) |
-| `KNOX_VOICE` | `voices/glados/glados_piper_medium.onnx` | Piper voice model |
-| `KNOX_WHISPER_MODEL` | `base` | faster-whisper model size or name |
-| `KNOX_WHISPER_DEVICE` | `cpu` | Whisper device |
-| `KNOX_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
-| `KNOX_RECORD_DEVICE` | system default | Optional `arecord` microphone device |
+| `NOVA_VOICE` | `voices/glados/glados_piper_medium.onnx` | Piper voice model |
+| `NOVA_WHISPER_MODEL` | `base` | faster-whisper model size or name |
+| `NOVA_WHISPER_DEVICE` | `cpu` | Whisper device |
+| `NOVA_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
+| `NOVA_RECORD_DEVICE` | system default | Optional Linux `arecord` microphone device (ignored on Windows) |
 
 Legacy `AIBOT_MODEL`, `AIBOT_HOST`, and `AIBOT_PORT` variables are still
 accepted.
 
-Example:
+Example (Windows PowerShell):
+
+```powershell
+$env:NOVA_HOST="0.0.0.0"; $env:NOVA_WHISPER_MODEL="tiny.en"; .\.venv\Scripts\python.exe Code\main.py
+```
+
+Example (Linux):
 
 ```bash
-KNOX_HOST=0.0.0.0 KNOX_WHISPER_MODEL=tiny.en .venv/bin/python Code/main.py
+NOVA_HOST=0.0.0.0 NOVA_WHISPER_MODEL=tiny.en .venv/bin/python Code/main.py
 ```
 
 ## Web interface
 
-- **TRANSMIT** sends a message and streams Knox's reply.
+- **TRANSMIT** sends a message and streams Nova's reply.
 - **NEW SESSION** clears the chat history; memories, mood, and prompt stay.
 - **MEMORIES** opens categorized memories where you can filter, add (with
   auto-classification or a category override), or delete entries.
@@ -103,7 +129,7 @@ KNOX_HOST=0.0.0.0 KNOX_WHISPER_MODEL=tiny.en .venv/bin/python Code/main.py
 
 ## Memories
 
-Knox stores long-term memories in `Code/memories.json` across five categories:
+Nova stores long-term memories in `Code/memories.json` across five categories:
 `short_term`, `personal`, `preferences`, `routine`, and `general`.
 
 Clear facts (explicit `remember that ...` requests, personal details,
@@ -118,10 +144,10 @@ with their category (up to 6 memories).
 
 ## Mood
 
-Knox has a persistent mood from `-5` (mad at the user) to `+5` (happy), stored
+Nova has a persistent mood from `-5` (mad at the user) to `+5` (happy), stored
 in `Code/mood.json`. A fast sentiment check updates the mood by `-2` to `+2`
 on each user message, clamps it to `-5..+5`, and saves it. The current mood is
-shown in the interface and included in the next chat request so Knox's tone
+shown in the interface and included in the next chat request so Nova's tone
 follows it. Starting a new session keeps the mood. You can also set or nudge it
 manually with `POST /api/mood` using `{"mood": 0}` or `{"delta": 1}`.
 
@@ -140,7 +166,7 @@ server.Ollama_start()
 server.Piper_start()
 server.Whisper_start()
 
-reply = server.Ollama_chat("Hello Knox")
+reply = server.Ollama_chat("Hello Nova")
 server.Piper_speak(reply)
 
 path = server.Whisper_record(seconds=5)
@@ -149,7 +175,7 @@ text = server.Whisper_transcribe(path)
 heard, reply = server.listen_and_reply("question.wav")
 ```
 
-## Using Knox as a library
+## Using Nova as a library
 
 All easy functions live in `Code/server.py`:
 
@@ -159,7 +185,7 @@ sys.path.insert(0, "Code")
 import server
 
 server.Ollama_start()
-reply = server.Ollama_chat("Hello Knox")
+reply = server.Ollama_chat("Hello Nova")
 print(reply)
 server.Piper_speak(reply)
 
@@ -174,7 +200,7 @@ function, setting, and example.
 
 ## Modules
 
-Modules are small, focused plug-in files in `Code/knox/modules/` that are
+Modules are small, focused plug-in files in `Code/nova/modules/` that are
 discovered and started automatically. Starter templates are included:
 
 - `_template.py` — generic module
@@ -183,16 +209,16 @@ discovered and started automatically. Starter templates are included:
 - `_template_camera.py` — camera starter
 
 To create one, copy a template, remove the leading underscore, edit `name`,
-`description`, and set `enabled = True`, then restart Knox:
+`description`, and set `enabled = True`, then restart Nova:
 
 ```bash
-cp Code/knox/modules/_template_piper_tts.py Code/knox/modules/piper_tts.py
+cp Code/nova/modules/_template_piper_tts.py Code/nova/modules/piper_tts.py
 ```
 
 Files starting with `_` are ignored by the loader. Every module uses the same
 lifecycle: `setup(app)`, `start()`, `stop()`, and `status()`. Modules can call
 `self.app.get_reply(...)` or `self.app.stream_chat_response(...)` to talk to
-Knox.
+Nova.
 
 ## Project structure
 
@@ -200,7 +226,7 @@ Knox.
 Code/
   main.py              main entry point and terminal chat loop
   server.py            import this: all easy named functions
-  knox/
+  nova/
     config.py          environment settings, paths, and constants
     backend.py         high-level backend logic
     ollama.py          Ollama chat, streaming, and decision model
@@ -235,7 +261,17 @@ voices/                local Piper voice models (not committed)
 | `POST` | `/api/voice/listen` | Record and transcribe with Whisper |
 | `POST` | `/api/voice/speak` | Speak text aloud with Piper |
 
-## Examples
+## Examples (Windows)
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install httpx ollama piper-tts faster-whisper
+.\.venv\Scripts\python.exe Code\main.py
+```
+
+## Examples (Linux / Raspberry Pi)
 
 ```bash
 sudo apt update
@@ -243,19 +279,21 @@ sudo apt install -y git python3-venv python3-pip alsa-utils
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install piper-tts faster-whisper
+python -m pip install httpx ollama piper-tts faster-whisper
+.venv/bin/python Code/main.py
 ```
 
-STT uses `arecord` (recording) and TTS uses `aplay`, both from `alsa-utils`.
+On Windows, microphone recording uses the built-in MCI API and playback uses `winsound`.
+On Linux, STT uses `arecord` and TTS uses `aplay` (from `alsa-utils`).
 The default Piper voice is `voices/glados/glados_piper_medium.onnx`; change it
-with the `KNOX_VOICE` environment variable.
+with the `NOVA_VOICE` environment variable.
 
 ## Voice chat
 
 In the web interface:
 
 - **MIC** records from the microphone with `Whisper_listen()` and sends the transcription.
-- **VOICE: ON/OFF** speaks Knox's replies aloud with `Piper_speak()`.
+- **VOICE: ON/OFF** speaks Nova's replies aloud with `Piper_speak()`.
 
 From Python, use the named functions:
 
@@ -264,7 +302,7 @@ server.Ollama_start()
 server.Whisper_start()
 server.Piper_start()
 
-reply = server.Ollama_chat("Hello Knox")
+reply = server.Ollama_chat("Hello Nova")
 server.Piper_speak(reply)
 
 heard, reply = server.listen_and_reply("question.wav")

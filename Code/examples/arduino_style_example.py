@@ -42,9 +42,9 @@ def main():
         print("No speech was recognized.")
         return
 
-    # 5. Send the text to Knox (Ollama) and speak the reply with Piper.
+    # 5. Send the text to Nova (Ollama) and speak the reply with Piper.
     reply = server.Ollama_chat(user_text)
-    print("Knox said:", reply)
+    print("Nova said:", reply)
     server.Piper_speak(reply)
 
     # 6. Optional: free model RAM when the script is finished.

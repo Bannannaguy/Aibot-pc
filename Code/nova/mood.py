@@ -10,7 +10,7 @@ from . import config
 
 MOOD_FILE = config.MOOD_FILE
 
-# Knox handles web requests in several threads at once. The lock prevents two
+# Nova handles web requests in several threads at once. The lock prevents two
 # threads from changing or saving the mood at the same time.
 _lock = threading.Lock()
 _mood = config.DEFAULT_MOOD  # module-level current mood; loaded by load_mood()

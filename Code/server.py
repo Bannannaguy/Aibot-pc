@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Knox server: one easy place to find all the main functions.
+r"""Nova server: one easy place to find all the main functions.
 
 This file is like an Arduino library's main header: you import `server` and
 call simple functions to talk to Ollama, use memories, use mood, and use
 speech-to-text (Whisper) or text-to-speech (Piper).
 
-Run the web server:
+Run the web server (Windows):
+    .\.venv\Scripts\python.exe Code\server.py
+
+Run the web server (Linux):
     .venv/bin/python Code/server.py
 
 Or use it from another Python file (Arduino-style function names):
@@ -14,7 +17,7 @@ Or use it from another Python file (Arduino-style function names):
     import server
 
     server.Ollama_start()
-    reply = server.Ollama_chat("Hello Knox")
+    reply = server.Ollama_chat("Hello Nova")
     server.Piper_speak(reply)
 
     path = server.Whisper_record(seconds=5)       # record from microphone
@@ -33,9 +36,9 @@ CODE_DIR = Path(__file__).resolve().parent
 if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
-# These are the lower-level parts of Knox. The functions below wrap them in
+# These are the lower-level parts of Nova. The functions below wrap them in
 # simpler names and keep the details in one place.
-from knox import (  # noqa: E402
+from nova import (  # noqa: E402
     backend,
     config,
     html_server,
@@ -78,7 +81,7 @@ def initialize():
 
 # ---- Chat / Ollama ---------------------------------------------------------
 def chat(message):
-    """Send one message to Ollama and return Knox's full reply as text.
+    """Send one message to Ollama and return Nova's full reply as text.
 
     This also updates mood and saves memories, just like the web page does.
 
@@ -167,19 +170,19 @@ def find_memories(query, limit=6):
 
 # ---- Mood ------------------------------------------------------------------
 def get_mood():
-    """Return Knox's current mood from -5 (mad) to +5 (happy)."""
+    """Return Nova's current mood from -5 (mad) to +5 (happy)."""
     initialize()
     return mood.get_mood()
 
 
 def set_mood(value):
-    """Set Knox's mood to a number from -5 to +5 and save it to disk."""
+    """Set Nova's mood to a number from -5 to +5 and save it to disk."""
     initialize()
     return mood.set_mood(value)
 
 
 def change_mood(delta):
-    """Nudge Knox's mood by delta (-2 to +2) and save it to disk."""
+    """Nudge Nova's mood by delta (-2 to +2) and save it to disk."""
     initialize()
     return mood.adjust_mood(delta)
 
@@ -234,7 +237,7 @@ def speak(text, output_path=None, play=True):
         play: Set False to only save the WAV file and not play it.
 
     Example:
-        server.speak("Hello, I am Knox.")
+        server.speak("Hello, I am Nova.")
     """
     return tts.speak(text, output_path=output_path, play=play)
 
@@ -270,12 +273,12 @@ def transcribe(audio_path):
 
 
 def record_audio(output_path, seconds=5):
-    """Record from the microphone to a WAV file using arecord."""
+    """Record from the microphone to a WAV file (arecord on Linux, MCI on Windows)."""
     return stt.record_audio(output_path, seconds=seconds)
 
 
 def listen_and_reply(audio_path=None, seconds=5, talk_back=True):
-    """Full voice turn: hear speech, ask Knox, optionally speak the reply.
+    """Full voice turn: hear speech, ask Nova, optionally speak the reply.
 
     Returns:
         (user_text, reply_text)
@@ -301,7 +304,7 @@ voice_chat = listen_and_reply
 #   Ollama_*  -> Ollama AI model
 #   Whisper_* -> Whisper speech-to-text
 #   Piper_*   -> Piper text-to-speech
-# The real code and comments are in knox/ollama.py, knox/stt.py, knox/tts.py.
+# The real code and comments are in nova/ollama.py, nova/stt.py, nova/tts.py.
 
 def Ollama_start(wait_seconds=15):
     """Start Ollama if needed and load the chat model. Returns True/False.
@@ -314,7 +317,7 @@ def Ollama_start(wait_seconds=15):
 
 
 def Ollama_chat(message):
-    """Send a message to Ollama through Knox and return the reply text.
+    """Send a message to Ollama through Nova and return the reply text.
 
     Same as chat(), but the name makes it clear which AI does the talking.
     """
@@ -327,7 +330,7 @@ def Ollama_stream(message):
 
 
 def Ollama_stop():
-    """Unload Knox's Ollama models from memory (Ollama keeps running)."""
+    """Unload Nova's Ollama models from memory (Ollama keeps running)."""
     return ollama.Ollama_stop()
 
 
@@ -407,14 +410,14 @@ def Modules_list():
 
 # ---- Web server ------------------------------------------------------------
 def Server_start():
-    """Prepare Knox for the web interface and return the server object.
+    """Prepare Nova for the web interface and return the server object.
 
     Loads saved state and creates the HTTP server. Call Ollama_start() to load
     the chat model and Modules_start() to start plug-in modules.
     """
     summary = initialize()
     web_server = html_server.create_server()
-    print(f"KNOX web interface running at http://{config.HOST}:{config.PORT}")
+    print(f"NOVA web interface running at http://{config.HOST}:{config.PORT}")
     print(
         f"Model: {config.MODEL}  Decision model: {config.DECISION_MODEL}  "
         f"({summary['memories']} memories loaded, mood {summary['mood']:+d}, "
@@ -434,7 +437,7 @@ def Server_stop(web_server):
 
 
 def run():
-    """Start the Knox web interface and keep it running until Ctrl+C.
+    """Start the Nova web interface and keep it running until Ctrl+C.
 
     The main program loop itself lives in `main.py`. This helper imports it
     here (inside the function) so `import server` does not create a circular

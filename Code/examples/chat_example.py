@@ -1,4 +1,4 @@
-"""Ask Knox one question and print the reply.
+"""Ask Nova one question and print the reply.
 
 Run:
     .venv/bin/python Code/examples/chat_example.py
@@ -14,7 +14,7 @@ import server  # noqa: E402
 
 
 def main():
-    message = "Hello Knox! What are you working on today?"
+    message = "Hello Nova! What are you working on today?"
     if len(sys.argv) > 1:
         # If arguments were given, use them as the message.
         message = " ".join(sys.argv[1:])
@@ -22,7 +22,7 @@ def main():
     print(f"You: {message}")
     server.Ollama_start()
     reply = server.Ollama_chat(message)
-    print(f"Knox: {reply}")
+    print(f"Nova: {reply}")
 
 
 if __name__ == "__main__":

@@ -150,7 +150,7 @@ def categories_payload():
 
 def add_memory(text, category=None):
     """Add one memory, skip duplicates, and enforce the short-term limit."""
-    # Collapse extra whitespace so "hi   knox" and "hi knox" count as the same.
+    # Collapse extra whitespace so "hi   nova" and "hi nova" count as the same.
     text = " ".join(str(text).split()).strip().strip("\"'").strip()
     if not text:
         return False
@@ -503,7 +503,7 @@ def decide_memory(text, recent_messages=None):
         content = " ".join(str(message.get("content", "")).split())[:300]
         if not content:
             continue
-        speaker = "User" if message.get("role") == "user" else "Knox"
+        speaker = "User" if message.get("role") == "user" else "Nova"
         context_lines.append(f"{speaker}: {content}")
     prompt = ""
     if context_lines:
@@ -571,7 +571,7 @@ def process_turn_memories(user_text, recent_messages, tagged_facts=()):
         if decision and decision["save"] and decision["text"]:
             add_memory(decision["text"], decision["category"])
 
-        # Knox can also emit hidden [REMEMBER: ...] facts in its reply. Save
+        # Nova can also emit hidden [REMEMBER: ...] facts in its reply. Save
         # those too, but skip a duplicate of what the user message already saved.
         for fact in tagged_facts:
             if (

@@ -1,6 +1,6 @@
-# Knox Library Documentation
+# Nova Library Documentation
 
-Knox is a local AI assistant for a Raspberry Pi. You can run it as a web app,
+Nova is a local AI assistant for a Raspberry Pi. You can run it as a web app,
 or import it from your own Python scripts like an Arduino library.
 
 All of the main functions live in **`Code/server.py`**. The named Arduino-style
@@ -26,7 +26,7 @@ The examples below use those named functions.
 
 Then open `http://127.0.0.1:8765` in a browser.
 
-### Use Knox from Python
+### Use Nova from Python
 
 Add `Code/` to your import path, then `import server`.
 
@@ -36,7 +36,7 @@ sys.path.insert(0, "Code")
 import server
 
 server.Ollama_start()                      # start Ollama + load chat model
-reply = server.Ollama_chat("Hello Knox")   # talk to Ollama
+reply = server.Ollama_chat("Hello Nova")   # talk to Ollama
 print(reply)
 server.Piper_speak(reply)                  # speak with Piper
 
@@ -72,7 +72,7 @@ server.Piper_play("out.wav")      # play an existing WAV
 Text-to-speech uses **Piper**, and speech-to-text uses **faster-whisper**:
 
 ```bash
-.venv/bin/pip install piper-tts faster-whisper
+.venv/bin/pip install httpx ollama piper-tts faster-whisper
 ```
 
 The microphone and speaker tools come from ALSA on Raspberry Pi OS:
@@ -89,7 +89,7 @@ sudo apt install alsa-utils
 Code/
   main.py              <-- main program loop and web server startup
   server.py            <-- import this: all easy functions
-  knox/
+  nova/
     config.py          <-- settings and file paths
     backend.py         <-- main app logic
     ollama.py          <-- talks to Ollama
@@ -103,7 +103,7 @@ Code/
   static/              <-- web page files
 ```
 
-You normally only need `server.py`. The files in `knox/` are the lower-level
+You normally only need `server.py`. The files in `nova/` are the lower-level
 parts that `server.py` uses.
 
 ---
@@ -139,7 +139,7 @@ if server.Ollama_start():
 
 #### `server.Ollama_chat(message)`
 
-Sends one message to Ollama and returns Knox's complete reply as a string.
+Sends one message to Ollama and returns Nova's complete reply as a string.
 Mood and memory updates happen automatically.
 
 ```python
@@ -158,7 +158,7 @@ for piece in server.Ollama_stream("Tell me a short joke"):
 
 #### `server.Ollama_stop()`
 
-Unloads Knox's models from Ollama memory. Ollama itself keeps running.
+Unloads Nova's models from Ollama memory. Ollama itself keeps running.
 
 ```python
 server.Ollama_stop()
@@ -193,7 +193,7 @@ Memories have five categories: `short_term`, `personal`, `preferences`,
 
 #### `server.remember(text, category=None)`
 
-Saves a memory. If `category` is omitted, Knox chooses one automatically.
+Saves a memory. If `category` is omitted, Nova chooses one automatically.
 Returns `True` if saved, or `False` if the text was empty or a duplicate.
 
 ```python
@@ -268,7 +268,7 @@ Saves a new system prompt to `Code/prompts/system_prompt.txt` and starts a fresh
 conversation.
 
 ```python
-server.set_system_prompt("You are Knox, a helpful workshop companion.")
+server.set_system_prompt("You are Nova, a helpful workshop companion.")
 ```
 
 #### `server.get_state()`
@@ -297,7 +297,7 @@ Speaks text out loud using Piper.
 - `play=False` — create the WAV file without playing it
 
 ```python
-server.Piper_speak("Hello, I am Knox.")
+server.Piper_speak("Hello, I am Nova.")
 
 # Save a file instead of playing it:
 server.Piper_speak("Testing one two three", "test.wav", play=False)
@@ -315,7 +315,7 @@ server.Piper_save("Saved audio", "output.wav")
 
 #### `server.Piper_play(path)`
 
-Plays an existing WAV file with `aplay` or `paplay`.
+Plays an existing WAV file (`winsound` on Windows, `aplay`/`paplay` on Linux).
 
 ```python
 server.Piper_play("output.wav")
@@ -335,7 +335,7 @@ server.Whisper_start()
 
 #### `server.Whisper_record(output_path=None, seconds=5)`
 
-Records from the microphone into a 16 kHz mono WAV file using `arecord`.
+Records from the microphone into a 16 kHz mono WAV file (`arecord` on Linux, built-in Windows MCI on Windows).
 
 With no `output_path`, it saves to `Code/recordings/recording.wav` and returns
 the path.
@@ -373,19 +373,19 @@ text = server.Whisper_listen(seconds=8)    # record 8 seconds
 
 #### `server.listen_and_reply(audio_path=None, seconds=5, talk_back=True)`
 
-Full voice turn: transcribe speech, ask Knox with `Ollama_chat()`, optionally
+Full voice turn: transcribe speech, ask Nova with `Ollama_chat()`, optionally
 speak the reply with `Piper_speak()`, and return `(user_text, reply_text)`.
 
 ```python
 heard, reply = server.listen_and_reply("question.wav", talk_back=False)
 print("You said:", heard)
-print("Knox said:", reply)
+print("Nova said:", reply)
 ```
 
 In the **web interface**:
 
 - Click **MIC** to record from the microphone and send the transcription.
-- Toggle **VOICE: ON/OFF** to speak Knox's replies out loud.
+- Toggle **VOICE: ON/OFF** to speak Nova's replies out loud.
 - The endpoints behind these buttons are `POST /api/voice/listen` and
   `POST /api/voice/speak`.
 
@@ -395,7 +395,7 @@ In the **web interface**:
 
 #### `server.Modules_start()`
 
-Discovers `Code/knox/modules/*.py`, calls `setup(backend)` and `start()` on
+Discovers `Code/nova/modules/*.py`, calls `setup(backend)` and `start()` on
 every enabled module, and returns their status list.
 
 #### `server.Modules_stop()`
@@ -412,7 +412,7 @@ Returns status dictionaries for all discovered modules.
 
 #### `server.Server_start()`
 
-Prepares Knox for the web interface: loads saved state with `initialize()`,
+Prepares Nova for the web interface: loads saved state with `initialize()`,
 creates the HTTP server, and prints the startup banner. Returns the web server
 object.
 
@@ -449,54 +449,60 @@ executed.
 
 ## Configuration
 
-Set environment variables before starting Knox:
+Set environment variables before starting Nova:
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `KNOX_MODEL` | `qwen2.5:3b` | Main Ollama chat model |
-| `KNOX_DECISION_MODEL` | `qwen2.5:0.5b` | Small model for ambiguous memories |
-| `KNOX_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN) |
-| `KNOX_PORT` | `8765` | Web server port |
+| `NOVA_MODEL` | `qwen2.5:3b` | Main Ollama chat model |
+| `NOVA_DECISION_MODEL` | `qwen2.5:0.5b` | Small model for ambiguous memories |
+| `NOVA_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN) |
+| `NOVA_PORT` | `8765` | Web server port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
 | `OLLAMA_KEEP_ALIVE` | `-1` | Keep model loaded in RAM |
-| `KNOX_VOICE` | `voices/glados/glados_piper_medium.onnx` | Piper voice file |
-| `KNOX_WHISPER_MODEL` | `base` | faster-whisper model size/name |
-| `KNOX_WHISPER_DEVICE` | `cpu` | Whisper device |
-| `KNOX_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
-| `KNOX_RECORD_DEVICE` | system default | `arecord` microphone device |
+| `NOVA_VOICE` | `voices/glados/glados_piper_medium.onnx` | Piper voice file |
+| `NOVA_WHISPER_MODEL` | `base` | faster-whisper model size/name |
+| `NOVA_WHISPER_DEVICE` | `cpu` | Whisper device |
+| `NOVA_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
+| `NOVA_RECORD_DEVICE` | system default | Linux `arecord` microphone device (ignored on Windows) |
 
 Example:
 
 ```bash
-KNOX_HOST=0.0.0.0 KNOX_WHISPER_MODEL=tiny.en .venv/bin/python Code/main.py
+NOVA_HOST=0.0.0.0 NOVA_WHISPER_MODEL=tiny.en .venv/bin/python Code/main.py
+```
+
+Windows PowerShell example:
+
+```powershell
+$env:NOVA_HOST='0.0.0.0'; $env:NOVA_WHISPER_MODEL='tiny.en'; .\.venv\Scripts\python.exe Code\main.py
 ```
 
 ---
 
 ## Modules (Plug-ins)
 
-Knox modules are auto-discovered from `Code/knox/modules/`. They are like
+Nova modules are auto-discovered from `Code/nova/modules/`. They are like
 Modulino modules: small files with the same lifecycle.
 
 Files starting with `_` (for example `_template.py`) are templates and are
 ignored. To create a real module:
 
 ```bash
-cp Code/knox/modules/_template.py Code/knox/modules/my_module.py
+cp Code/nova/modules/_template.py Code/nova/modules/my_module.py
 ```
 
-Edit the new file, set `enabled = True`, and restart Knox. A module looks like:
+Edit the new file, set `enabled = True`, and restart Nova. A module looks like:
 
 ```python
-from .base import KnoxModule
+from .base import NovaModule
 
-class MyModule(KnoxModule):
+class MyModule(NovaModule):
     name = "my_module"
     description = "What this module does."
     enabled = True
 
     def setup(self, app):
-        self.app = app          # app is the Knox backend
+        self.app = app          # app is the Nova backend
 
     def start(self):
         self.started = True     # start threads/hardware here
@@ -510,12 +516,12 @@ MODULE = MyModule()
 Available templates:
 
 - `_template.py` — generic module
-- `_template_piper_tts.py` — speaks replies using `knox.tts`
-- `_template_whisper_stt.py` — hears audio using `knox.stt`
+- `_template_piper_tts.py` — speaks replies using `nova.tts`
+- `_template_whisper_stt.py` — hears audio using `nova.stt`
 - `_template_camera.py` — camera starter
 
 Modules can call `self.app.get_reply(text)` or
-`self.app.stream_chat_response(text)` to talk to Knox.
+`self.app.stream_chat_response(text)` to talk to Nova.
 
 ---
 
@@ -534,7 +540,7 @@ Ready-to-run scripts live in `Code/examples/`:
 Run one from the project folder:
 
 ```bash
-.venv/bin/python Code/examples/chat_example.py
+.\\.venv\\Scripts\\python.exe Code\\examples\\chat_example.py (Windows) or .venv/bin/python Code/examples/chat_example.py (Linux)
 .venv/bin/python Code/examples/stt_example.py recording.wav
 .venv/bin/python Code/examples/arduino_style_example.py
 ```
@@ -543,11 +549,11 @@ Run one from the project folder:
 
 ## Troubleshooting
 
-**Piper voice file not found**  
-Set `KNOX_VOICE` to the full path of your `.onnx` voice file, or put it at
+**Piper voice file not found**
+Set `NOVA_VOICE` to the full path of your `.onnx` voice file, or put it at
 `voices/glados/glados_piper_medium.onnx`.
 
-**`arecord` or `aplay` not found**  
+**`arecord` or `aplay` not found (Linux)**
 Install ALSA tools:
 
 ```bash
@@ -555,15 +561,15 @@ sudo apt install alsa-utils
 ```
 
 **No microphone capture device**  
-Check `arecord -l`. If the mic is not the default device, set
-`KNOX_RECORD_DEVICE` (for example `plughw:1,0`).
+On Linux, check `arecord -l`. If the mic is not the default device, set
+`NOVA_RECORD_DEVICE` (for example `plughw:1,0`).
 
 **Whisper first run is slow**  
 The first transcription downloads the Whisper model. After that it is cached.
 For a faster/smaller model use:
 
 ```bash
-KNOX_WHISPER_MODEL=tiny.en .venv/bin/python Code/examples/stt_example.py
+NOVA_WHISPER_MODEL=tiny.en .\\.venv\\Scripts\\python.exe Code\\examples\\stt_example.py (Windows) / .venv/bin/python ... (Linux)
 ```
 
 **Ollama connection error**  

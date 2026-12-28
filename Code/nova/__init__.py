@@ -1,4 +1,4 @@
-"""Knox: modular local AI assistant backend.
+"""Nova: modular local AI assistant backend.
 
 Modules:
     config       - environment settings, paths, and constants
@@ -15,7 +15,7 @@ Modules:
 # Package version number (shown to humans; not used to control behavior).
 __version__ = "1.0.0"
 
-# __all__ lists the names exported when someone writes `from knox import *`.
+# __all__ lists the names exported when someone writes `from nova import *`.
 __all__ = [
     "config",
     "mood",

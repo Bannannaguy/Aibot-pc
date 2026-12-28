@@ -3,9 +3,12 @@
 STT means "Speech To Text": it listens to audio and writes down the words.
 Easy functions in this file:
     Whisper_start()                  -> load the Whisper model
-    Whisper_record(path, seconds)    -> record from the microphone using arecord
+    Whisper_record(path, seconds)    -> record from the microphone
     Whisper_transcribe(path)         -> turn an audio file into text
     Whisper_listen(path=None, secs)  -> record (optional) then transcribe
+
+Recording uses arecord on Linux (ALSA) and the built-in Windows MCI API on
+Windows, so no extra Python recording package is required.
 
 The Whisper model is loaded only the first time it is needed because it takes
 a few seconds and uses RAM.
@@ -14,8 +17,10 @@ a few seconds and uses RAM.
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import wave
 from pathlib import Path
 
@@ -37,13 +42,13 @@ def load_model():
         with _lock:
             if _model is None:
                 try:
-                    # The import is inside the function so importing Knox does
+                    # The import is inside the function so importing Nova does
                     # not fail if faster-whisper is not installed yet.
                     from faster_whisper import WhisperModel
                 except ImportError as exc:
                     raise RuntimeError(
-                        "faster-whisper is not installed. Run: "
-                        ".venv/bin/pip install faster-whisper"
+                        "faster-whisper is not installed. Install it with: "
+                        "python -m pip install faster-whisper"
                     ) from exc
 
                 print(f"Loading Whisper model: {config.WHISPER_MODEL}")
@@ -58,8 +63,61 @@ def load_model():
     return _model
 
 
+def _record_audio_windows(output_path, seconds=5):
+    """Record from the default Windows microphone using the MCI API.
+
+    Uses ctypes to call winmm.dll (built into Windows). This avoids extra
+    Python packages and records 16 kHz mono 16-bit WAV, which Whisper expects.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    winmm = ctypes.WinDLL("winmm")
+    mci_send = winmm.mciSendStringW
+    mci_send.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.UINT, wintypes.HANDLE]
+    mci_send.restype = wintypes.DWORD
+
+    def mci(command):
+        # mciSendStringW returns 0 on success. On failure, fetch the error text.
+        buffer = ctypes.create_unicode_buffer(255)
+        error_code = mci_send(command, buffer, 254, None)
+        if error_code != 0:
+            err = ctypes.create_unicode_buffer(255)
+            winmm.mciGetErrorStringW(error_code, err, 254)
+            detail = err.value.strip() or f"MCI error {error_code}"
+            raise RuntimeError(f"Microphone recording failed ({command}): {detail}")
+        return buffer.value
+
+    alias = "novamic"
+    milliseconds = max(1, int(seconds)) * 1000
+    try:
+        # Open the default wave-audio input device and record.
+        mci("open new type waveaudio alias " + alias)
+        mci(f"set {alias} bitspersample 16 samplespersec 16000 channels 1 bytespersec 32000 alignment 2")
+        mci(f"record {alias}")
+        time.sleep(max(1, int(seconds)))
+        mci(f"stop {alias}")
+        # Save and close the recording.
+        out = str(output_path).replace("'", "''")
+        mci(f"save {alias} '{out}'")
+        mci(f"close {alias}")
+    except Exception:
+        # Best-effort cleanup so the device isn't left open.
+        try:
+            mci(f"close {alias}")
+        except Exception:
+            pass
+        raise
+
+    # Some MCI configurations may ignore the requested format; verify duration-ish
+    # file exists. Whisper can still read it as long as it's a WAV.
+    if not Path(output_path).is_file() or Path(output_path).stat().st_size == 0:
+        raise RuntimeError("Microphone recording failed: no audio was captured.")
+    return Path(output_path)
+
+
 def record_audio(output_path, seconds=5):
-    """Record from the microphone into a WAV file using arecord.
+    """Record from the microphone into a WAV file.
 
     Args:
         output_path: Where to save the recording (str or Path).
@@ -69,16 +127,19 @@ def record_audio(output_path, seconds=5):
         Path to the recorded WAV file.
 
     Whisper likes 16 kHz (16000 samples/sec), mono (1 channel), 16-bit audio.
-    arecord is part of ALSA on Raspberry Pi OS.
+    On Linux this uses `arecord` (ALSA). On Windows this uses the built-in MCI API.
     """
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if sys.platform.startswith("win"):
+        return _record_audio_windows(output_path, seconds=seconds)
+
     arecord = shutil.which("arecord")
     if not arecord:
         raise RuntimeError(
-            "arecord was not found. Install it with: sudo apt install alsa-utils"
+            "arecord was not found. On Linux install it with: sudo apt install alsa-utils"
         )
-
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Build the command as a list of separate arguments (safer than a shell
     # string because file names with spaces work correctly).
@@ -109,7 +170,7 @@ def _read_wav(audio_path):
     bytes to numbers with numpy, mix stereo down to mono, and resample if the
     file uses a different sample rate.
     """
-    # Import numpy here so importing Knox does not need numpy until STT is used.
+    # Import numpy here so importing Nova does not need numpy until STT is used.
     import numpy as np
 
     with wave.open(str(audio_path), "rb") as wav:

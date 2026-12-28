@@ -1,12 +1,12 @@
-"""Base class for Knox add-on modules.
+"""Base class for Nova add-on modules.
 
-New modules live in `Code/knox/modules/` and are discovered automatically by
+New modules live in `Code/nova/modules/` and are discovered automatically by
 `main.py`. Think of them like Modulino modules: each one is small, focused, and
 plugs into the same lifecycle (`setup`, `start`, `stop`).
 """
 
 
-class KnoxModule:
+class NovaModule:
     # Class attributes are defaults shared by every module that does not
     # override them in its own subclass.
     name = "unnamed_module"
@@ -17,13 +17,13 @@ class KnoxModule:
     def __init__(self):
         # `self` is this particular module object. Values set on self belong
         # only to this module instance.
-        self.app = None  # will be set to the Knox backend in setup()
+        self.app = None  # will be set to the Nova backend in setup()
         self.started = False  # True while start() has run and stop() has not
 
     def setup(self, app):
         """Called once at startup.
 
-        `app` is the Knox backend module, so a module can call functions like
+        `app` is the Nova backend module, so a module can call functions like
         `app.get_reply(...)` or `app.stream_chat_response(...)`.
         """
         self.app = app

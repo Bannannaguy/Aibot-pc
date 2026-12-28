@@ -1,4 +1,4 @@
-"""Configuration and shared constants for the Knox backend.
+"""Configuration and shared constants for the Nova backend.
 
 Environment variables let the same code run on different machines without
 editing the source. Only the settings that are needed everywhere live here.
@@ -7,8 +7,8 @@ editing the source. Only the settings that are needed everywhere live here.
 import os
 from pathlib import Path
 
-# __file__ is this config.py file. .parent is Code/knox, and .parent.parent is
-# Code/. Building paths from here means Knox works no matter what directory the
+# __file__ is this config.py file. .parent is Code/nova, and .parent.parent is
+# Code/. Building paths from here means Nova works no matter what directory the
 # terminal command was started from.
 CODE_DIR = Path(__file__).resolve().parent.parent
 PROJECT_DIR = CODE_DIR.parent
@@ -19,9 +19,9 @@ MOOD_FILE = CODE_DIR / "mood.json"
 
 # ---- Voice settings (STT and TTS) ------------------------------------------
 # Text-to-speech voice file (Piper .onnx model).
-# You can override it with the KNOX_VOICE environment variable.
+# You can override it with the NOVA_VOICE environment variable.
 _voice_env = os.environ.get(
-    "KNOX_VOICE", "voices/glados/glados_piper_medium.onnx"
+    "NOVA_VOICE", "voices/glados/glados_piper_medium.onnx"
 )
 VOICE_FILE = Path(_voice_env).expanduser()
 # A relative path is resolved from the project folder, so running the script
@@ -31,14 +31,14 @@ if not VOICE_FILE.is_absolute():
 
 # Speech-to-text settings for faster-whisper.
 # "base" is a good balance of speed and accuracy on a Raspberry Pi.
-WHISPER_MODEL = os.environ.get("KNOX_WHISPER_MODEL", "base")
-WHISPER_DEVICE = os.environ.get("KNOX_WHISPER_DEVICE", "cpu")
+WHISPER_MODEL = os.environ.get("NOVA_WHISPER_MODEL", "base")
+WHISPER_DEVICE = os.environ.get("NOVA_WHISPER_DEVICE", "cpu")
 # int8 uses less RAM and is faster on the Pi CPU.
-WHISPER_COMPUTE_TYPE = os.environ.get("KNOX_WHISPER_COMPUTE_TYPE", "int8")
+WHISPER_COMPUTE_TYPE = os.environ.get("NOVA_WHISPER_COMPUTE_TYPE", "int8")
 
-# Optional microphone device name for arecord (for example "plughw:1,0").
-# Leave unset to use the system default recording device.
-RECORD_DEVICE = os.environ.get("KNOX_RECORD_DEVICE") or None
+# Optional microphone device name for Linux/ALSA arecord (for example "plughw:1,0").
+# Leave unset to use the system default recording device. (Windows uses the default mic.)
+RECORD_DEVICE = os.environ.get("NOVA_RECORD_DEVICE") or None
 
 # Folder where microphone recordings are saved by default.
 RECORDINGS_DIR = CODE_DIR / "recordings"
@@ -57,11 +57,11 @@ def _parse_keep_alive(value):
 
 # os.environ.get(name, fallback) reads an optional environment variable.
 # The old AIBOT_* names are still accepted so existing launch scripts keep
-# working after the rename to KNOX_*.
-MODEL = os.environ.get("KNOX_MODEL", os.environ.get("AIBOT_MODEL", "qwen2.5:3b"))
-DECISION_MODEL = os.environ.get("KNOX_DECISION_MODEL", "qwen2.5:0.5b")
-HOST = os.environ.get("KNOX_HOST", os.environ.get("AIBOT_HOST", "127.0.0.1"))
-PORT = int(os.environ.get("KNOX_PORT", os.environ.get("AIBOT_PORT", "8765")))
+# working after the rename to NOVA_*.
+MODEL = os.environ.get("NOVA_MODEL", os.environ.get("AIBOT_MODEL", "qwen2.5:3b"))
+DECISION_MODEL = os.environ.get("NOVA_DECISION_MODEL", "qwen2.5:0.5b")
+HOST = os.environ.get("NOVA_HOST", os.environ.get("AIBOT_HOST", "127.0.0.1"))
+PORT = int(os.environ.get("NOVA_PORT", os.environ.get("AIBOT_PORT", "8765")))
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 # -1 means "keep the model loaded in RAM forever" so replies do not wait for
 # Ollama to reload the model on every message.
@@ -92,8 +92,8 @@ MEMORY_CATEGORY_LABELS = {
 
 # Used if Code/prompts/system_prompt.txt does not exist yet.
 DEFAULT_PROMPT = (
-    "You are Knox, a witty and helpful workshop companion running locally on a "
-    "Raspberry Pi 5 with dual cameras.\n\n"
+    "You are Nova, a witty and helpful workshop companion running locally on this "
+    "computer.\n\n"
     "Personality:\n"
     "- Use dry humor and playful banter, especially about tools and projects, "
     "while staying supportive.\n"

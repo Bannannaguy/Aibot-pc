@@ -4,12 +4,12 @@ Copy to `camera.py` and set `enabled = True` when your camera software is
 installed. Fill in the capture logic for picamera2, OpenCV, or another driver.
 """
 
-from .base import KnoxModule
+from .base import NovaModule
 
 
-class CameraModule(KnoxModule):
+class CameraModule(NovaModule):
     name = "camera"
-    description = "Captures camera frames and describes what Knox sees."
+    description = "Captures camera frames and describes what Nova sees."
     version = "0.1.0"
     enabled = False  # change to True when camera software is installed
 

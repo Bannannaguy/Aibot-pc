@@ -2,10 +2,11 @@
 
 Easy named functions in this file:
     Ollama_start()  -> make sure Ollama is running and load the chat model
-    Ollama_stop()   -> unload Knox models from memory (does not stop Ollama)
+    Ollama_stop()   -> unload Nova models from memory (does not stop Ollama)
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -56,7 +57,7 @@ def parse_json_object(content):
 
 
 def stream_chat(messages):
-    """Yield text chunks from the main Knox chat model.
+    """Yield text chunks from the main Nova chat model.
 
     This is a Python generator: each `yield` hands one piece of the reply to
     the caller as soon as Ollama sends it, so the web page can show text while
@@ -140,14 +141,23 @@ def _launch_ollama_server():
     print("Starting Ollama server in the background...")
     try:
         # Popen starts a program without waiting for it to finish. Sending its
-        # output to DEVNULL hides noisy logs, and start_new_session detaches it
-        # so it keeps running after this Python script ends.
-        subprocess.Popen(
-            [ollama_program, "serve"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        # output to DEVNULL hides noisy logs. On POSIX we detach with
+        # start_new_session; on Windows we use creation flags so it keeps running.
+        popen_kwargs = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            creationflags = 0
+            creationflags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            creationflags |= getattr(subprocess, "DETACHED_PROCESS", 0)
+            creationflags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if creationflags:
+                popen_kwargs["creationflags"] = creationflags
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        subprocess.Popen([ollama_program, "serve"], **popen_kwargs)
         return True
     except OSError as exc:
         print(f"Warning: could not start Ollama: {exc}")
@@ -155,7 +165,7 @@ def _launch_ollama_server():
 
 
 def Ollama_start(wait_seconds=15):
-    """Make sure Ollama is running and load Knox's chat model.
+    """Make sure Ollama is running and load Nova's chat model.
 
     Call this once at the start of a script:
 
@@ -183,7 +193,7 @@ def Ollama_start(wait_seconds=15):
 
 
 def Ollama_stop():
-    """Unload Knox's models from Ollama memory.
+    """Unload Nova's models from Ollama memory.
 
     This does not shut down the Ollama service; it only frees RAM. The next
     chat request or Ollama_start() loads the model again.

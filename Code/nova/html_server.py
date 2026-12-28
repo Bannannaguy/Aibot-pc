@@ -1,4 +1,4 @@
-"""HTTP server: serves the web interface and exposes the Knox API routes.
+"""HTTP server: serves the web interface and exposes the Nova API routes.
 
 This file only knows about web requests and responses. All chat, memory, mood,
 and Ollama work is done by `backend`, so new interfaces (voice, camera, etc.)
@@ -226,7 +226,7 @@ def create_server():
 
 
 def run_server():
-    """Serve the Knox interface until interrupted."""
+    """Serve the Nova interface until interrupted."""
     server = create_server()
     try:
         server.serve_forever()

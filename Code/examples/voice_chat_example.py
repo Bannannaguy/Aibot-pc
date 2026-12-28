@@ -29,7 +29,7 @@ def main():
 
     server.Ollama_start()
     reply = server.Ollama_chat(heard)
-    print("Knox said:", reply)
+    print("Nova said:", reply)
     # Uncomment to hear the reply through the speakers:
     # server.Piper_speak(reply)
 

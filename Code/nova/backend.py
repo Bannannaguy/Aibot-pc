@@ -1,4 +1,4 @@
-"""High-level Knox backend.
+"""High-level Nova backend.
 
 This module is the single place that connects chat state, memory, mood, and
 Ollama. Future interfaces (web UI, cameras, Piper TTS, Whisper STT) can call
@@ -7,7 +7,7 @@ these functions instead of talking to the lower-level modules directly.
 
 import threading
 
-# A leading dot (`.`) means "import from the same knox package".
+# A leading dot (`.`) means "import from the same nova package".
 from . import config, memory, mood, ollama
 
 PROMPT_FILE = config.PROMPT_FILE
@@ -165,7 +165,7 @@ def recent_history(limit=4):
 
 
 def record_turn(user_text, assistant_text):
-    """Remember one user message and Knox's reply for future context."""
+    """Remember one user message and Nova's reply for future context."""
     with _lock:
         _state["history"].append({"role": "user", "content": user_text})
         _state["history"].append({"role": "assistant", "content": assistant_text})
@@ -198,7 +198,7 @@ def compose_user_message(text):
     memories = memory.relevant_memories("\n".join(recent + [text]))
     mood_value = mood.get_mood()
     mood_line = (
-        f"[Knox's current mood: {mood_value:+d}/5 ({mood.mood_label(mood_value)})]"
+        f"[Nova's current mood: {mood_value:+d}/5 ({mood.mood_label(mood_value)})]"
     )
     prefix = ""
     if memories:
@@ -255,7 +255,7 @@ def stream_chat_response(user_text):
     )
     full = []  # collected reply pieces, joined at the end for history
     pending = ""  # partial "[REMEMBER: ..." tag kept between chunks
-    tagged_facts = []  # facts Knox wrote in [REMEMBER: ...] tags
+    tagged_facts = []  # facts Nova wrote in [REMEMBER: ...] tags
     try:
         for delta in ollama.stream_chat(messages):
             # Replies can contain hidden [REMEMBER: ...] tags. filter_reply_chunk

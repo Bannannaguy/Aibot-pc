@@ -50,7 +50,7 @@
   let busy = false;
   let recording = false;
   let micPressed = false;
-  let voiceEnabled = localStorage.getItem("knox.voice") !== "0";
+  let voiceEnabled = localStorage.getItem("nova.voice") !== "0";
   let memoryItems = [];
   let memoryFilter = "all";
   let moodPollTimer = null;
@@ -97,8 +97,8 @@
     box.innerHTML =
       '<div class="glyph">// // //</div>' +
       '<p>CHANNEL OPEN. BEGIN THE SCENE.</p>' +
-      '<p class="small">Ask Knox about a project, describe what you are working on, or just start talking.<br>' +
-      'Edit the SYSTEM PROMPT to change Knox\'s base instructions.</p>';
+      '<p class="small">Ask Nova about a project, describe what you are working on, or just start talking.<br>' +
+      'Edit the SYSTEM PROMPT to change Nova\'s base instructions.</p>';
     messagesEl.appendChild(box);
   }
 
@@ -111,7 +111,7 @@
     const meta = document.createElement("div");
     meta.className = "msg-meta";
     meta.innerHTML =
-      `<span class="tag">${role === "user" ? "YOU" : "KNOX"}</span>` +
+      `<span class="tag">${role === "user" ? "YOU" : "NOVA"}</span>` +
       `<span class="time">${opts.time || timeLabel()}</span>`;
 
     const bubble = document.createElement("div");
@@ -156,8 +156,8 @@
     voiceBtn.textContent = `VOICE: ${voiceEnabled ? "ON" : "OFF"}`;
     voiceBtn.classList.toggle("active", voiceEnabled);
     voiceBtn.title = voiceEnabled
-      ? "Knox's replies are spoken out loud"
-      : "Click to speak Knox's replies out loud";
+      ? "Nova's replies are spoken out loud"
+      : "Click to speak Nova's replies out loud";
   }
 
   function speakReply(text) {
@@ -234,7 +234,7 @@
     moodChip.textContent = `MOOD: ${sign}${mood} ${textLabel}`;
     moodChip.classList.remove("mood-pos", "mood-neg", "mood-zero");
     moodChip.classList.add(mood > 0 ? "mood-pos" : mood < 0 ? "mood-neg" : "mood-zero");
-    moodChip.title = `Knox's mood: ${sign}${mood} (-5 mad to +5 happy)`;
+    moodChip.title = `Nova's mood: ${sign}${mood} (-5 mad to +5 happy)`;
   }
 
   // `async` means this function returns a Promise. `await` pauses this function
@@ -308,7 +308,7 @@
     } catch (err) {
       setOffline();
       showEmptyState();
-      addMessage("assistant", `Could not connect to the KNOX server: ${err.message}`, {
+      addMessage("assistant", `Could not connect to the NOVA server: ${err.message}`, {
         error: true,
       });
     }
@@ -632,7 +632,7 @@
   });
   voiceBtn.addEventListener("click", () => {
     voiceEnabled = !voiceEnabled;
-    localStorage.setItem("knox.voice", voiceEnabled ? "1" : "0");
+    localStorage.setItem("nova.voice", voiceEnabled ? "1" : "0");
     updateVoiceButton();
   });
   resetBtn.addEventListener("click", resetSession);

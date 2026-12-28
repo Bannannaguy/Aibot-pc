@@ -52,15 +52,15 @@ def load_voice():
                         from piper import PiperVoice
                 except ImportError as exc:
                     raise RuntimeError(
-                        "Piper TTS is not installed. Run: "
-                        ".venv/bin/pip install piper-tts"
+                        "Piper TTS is not installed. Install it with: "
+                        "python -m pip install piper-tts"
                     ) from exc
 
                 voice_path = Path(config.VOICE_FILE)
                 if not voice_path.is_file():
                     raise RuntimeError(
                         f"Piper voice file not found: {voice_path}. "
-                        "Set KNOX_VOICE to your .onnx voice file."
+                        "Set NOVA_VOICE to your .onnx voice file."
                     )
 
                 print(f"Loading Piper voice: {voice_path.name}")
@@ -117,10 +117,23 @@ def synthesize_to_bytes(text):
 def play_wav(path):
     """Play a WAV file through the speakers.
 
-    Tries aplay (ALSA, common on Raspberry Pi), then paplay (PulseAudio).
+    On Windows it uses the built-in winsound module. On Linux it tries aplay
+    (ALSA, common on Raspberry Pi), then paplay (PulseAudio).
     Returns True if a player command ran, False if no player was found.
     """
     path = str(path)
+
+    # Windows: use the standard-library winsound player (WAV only).
+    if os.name == "nt":
+        try:
+            import winsound
+
+            winsound.PlaySound(path, winsound.SND_FILENAME)
+            return True
+        except Exception as exc:
+            print(f"Warning: could not play audio with winsound: {exc}")
+            # Fall through to command-line players if available.
+
     # shutil.which() finds a command on PATH, or returns None if missing.
     for command in ("aplay", "paplay"):
         player = shutil.which(command)
@@ -136,7 +149,10 @@ def play_wav(path):
                 return True
         except OSError as exc:
             print(f"Warning: could not play audio with {command}: {exc}")
-    print("Warning: no audio player found (install alsa-utils for aplay).")
+    if os.name == "nt":
+        print("Warning: could not play audio. WAV playback requires Windows audio support.")
+    else:
+        print("Warning: no audio player found (install alsa-utils for aplay).")
     return False
 
 
@@ -202,7 +218,7 @@ def Piper_speak(text, output_path=None, play=True):
     """Say text out loud with Piper.
 
     Example:
-        server.Piper_speak("Hello, I am Knox.")
+        server.Piper_speak("Hello, I am Nova.")
     """
     return speak(text, output_path=output_path, play=play)
 

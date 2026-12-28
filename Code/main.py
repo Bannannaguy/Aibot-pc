@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Knox main entry point.
+r"""Nova main entry point.
 
-Run:
+Run (Windows):
+    .\.venv\Scripts\python.exe Code\main.py
+
+Run (Linux):
     .venv/bin/python Code/main.py
+
 Then open http://127.0.0.1:8765 in a browser.
 
 This is the main program loop. It only calls the simple Arduino-style
@@ -32,8 +36,8 @@ def send_text(text):
 
 
 def print_reply(reply):
-    """Print Knox's reply."""
-    print(f"Knox: {reply}")
+    """Print Nova's reply."""
+    print(f"Nova: {reply}")
 
 
 def mic_pressed():
@@ -47,7 +51,7 @@ def take_speech():
 
 
 def speak_reply(reply):
-    """Speak Knox's reply out loud."""
+    """Speak Nova's reply out loud."""
     return server.Piper_speak(reply)
 
 
@@ -78,7 +82,7 @@ def chat_loop():
 
 
 def main():
-    """Start the Knox web interface and keep it running until Ctrl+C."""
+    """Start the Nova web interface and keep it running until Ctrl+C."""
     # Prepare saved state and the web server.
     web_server = server.Server_start()
 
