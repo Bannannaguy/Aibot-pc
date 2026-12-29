@@ -5,10 +5,12 @@ Ollama. Future interfaces (web UI, cameras, Piper TTS, Whisper STT) can call
 these functions instead of talking to the lower-level modules directly.
 """
 
+import base64
 import threading
+from pathlib import Path
 
 # A leading dot (`.`) means "import from the same nova package".
-from . import config, memory, mood, ollama
+from . import camera, config, memory, mood, ollama
 
 PROMPT_FILE = config.PROMPT_FILE
 
@@ -136,6 +138,89 @@ def get_memories_payload():
     }
 
 
+def get_camera_payload():
+    """Return camera status for the web page."""
+    return {"ok": True, **camera.Camera_status()}
+
+
+def _photo_result_payload(path):
+    path = Path(path)
+    return {
+        "ok": True,
+        "filename": path.name,
+        "url": f"/captures/{path.name}",
+        "path": str(path),
+    }
+
+
+def capture_camera_photo(index=None):
+    """Capture a photo with the server's webcam (OpenCV) and save it."""
+    path = camera.Camera_capture(index=index)
+    return {**_photo_result_payload(path), "saved": True}
+
+
+def capture_camera_image_base64(index=None):
+    """Capture a photo in memory only (never written to disk) as base64."""
+    b64 = camera.Camera_capture_base64(index=index)
+    return {
+        "ok": True,
+        "saved": False,
+        "image": b64,
+        "data_url": f"data:image/jpeg;base64,{b64}",
+        "mime": "image/jpeg",
+    }
+
+
+def save_camera_photo(data):
+    """Save a base64 JPEG/PNG snapshot (for example from the browser camera)."""
+    path = camera.Camera_save_data(data)
+    return _photo_result_payload(path)
+
+
+def get_blurts_payload(since=0):
+    """Return blurts queued after `since` plus current blurt settings."""
+    from . import blurt
+
+    return blurt.Blurt_list(since=since)
+
+
+def configure_blurt(data):
+    """Apply blurt settings from a web/API dictionary, or trigger one now."""
+    from . import blurt
+
+    if data.get("trigger"):
+        blurt.Blurt_trigger_now()
+    return {
+        "ok": True,
+        **blurt.Blurt_configure(
+            enabled=data.get("enabled"),
+            camera=data.get("camera"),
+            interval=data.get("interval"),
+        ),
+    }
+
+
+def prepare_chat_images(images):
+    """Validate and normalize an optional list of images for Ollama.
+
+    Accepts base64 strings or `data:image/...;base64,...` URLs and returns
+    plain base64 strings. Caps count and total size to keep requests bounded.
+    """
+    if not images:
+        return []
+    if not isinstance(images, list):
+        raise ValueError("images must be a list of base64 strings")
+    if len(images) > 4:
+        raise ValueError("At most 4 images can be sent at once")
+
+    prepared = []
+    for item in images:
+        raw = camera.decode_base64_image(item)
+        camera.image_extension(raw)  # ensures JPEG or PNG
+        prepared.append(base64.b64encode(raw).decode("ascii"))
+    return prepared
+
+
 def add_memory(text, category=None):
     category = memory.normalize_category(category)
     if category is None:
@@ -236,11 +321,15 @@ def _run_mood_update(user_text):
         _decrement_pending_updates()
 
 
-def stream_chat_response(user_text):
+def stream_chat_response(user_text, images=None):
     """Yield stream events for one user chat turn.
 
     This is a generator: `yield` sends a small piece of data back to the
     caller immediately, then pauses until the caller asks for the next piece.
+
+    Args:
+        user_text: The user's message text.
+        images: Optional list of base64 JPEG/PNG images to attach.
 
     Events are dictionaries:
         {"delta": "..."}  for streamed reply text
@@ -248,6 +337,13 @@ def stream_chat_response(user_text):
         {"done": True}    when the turn is complete
     """
     text = str(user_text).strip()
+    try:
+        image_list = prepare_chat_images(images)
+    except (ValueError, RuntimeError) as exc:
+        yield {"error": f"Invalid image attachment: {exc}"}
+        return
+    if not text and image_list:
+        text = "What do you see in this photo?"
     if not text:
         yield {"error": "Empty message"}
         return
@@ -262,9 +358,15 @@ def stream_chat_response(user_text):
     # Snapshot recent messages before this turn is added, so the background
     # memory job can use the conversation as context.
     recent_context = recent_history()
-    messages = build_messages_with(
-        {"role": "user", "content": compose_user_message(text)}
-    )
+    user_message = {"role": "user", "content": compose_user_message(text)}
+    if image_list:
+        # Ollama's chat API accepts a list of base64 strings in `images`.
+        # Only attach them to this turn's message (history stays text-only).
+        user_message["images"] = image_list
+    messages = build_messages_with(user_message)
+    from . import blurt
+
+    blurt.note_chat_start()
     full = []  # collected reply pieces, joined at the end for history
     pending = ""  # partial "[REMEMBER: ..." tag kept between chunks
     tagged_facts = []  # facts Nova wrote in [REMEMBER: ...] tags
@@ -286,8 +388,18 @@ def stream_chat_response(user_text):
             full.append(safe)
             yield {"delta": safe}
     except Exception as exc:
-        yield {"error": f"Couldn't reach Ollama: {exc}"}
+        if image_list:
+            yield {
+                "error": (
+                    f"Couldn't process image with Ollama: {exc}. "
+                    "Make sure NOVA_MODEL supports vision/image input."
+                )
+            }
+        else:
+            yield {"error": f"Couldn't reach Ollama: {exc}"}
         return
+    finally:
+        blurt.note_chat_end()
 
     reply = "".join(full)
     record_turn(text, reply)
@@ -312,7 +424,7 @@ def stream_chat_response(user_text):
     yield {"done": True}
 
 
-def get_reply(user_text):
+def get_reply(user_text, images=None):
     """Return the full reply text for one turn (for voice/TTS or other clients).
 
     The web UI uses stream_chat_response() so text appears as it is generated.
@@ -320,7 +432,7 @@ def get_reply(user_text):
     the finished reply as one string.
     """
     parts = []
-    for event in stream_chat_response(user_text):
+    for event in stream_chat_response(user_text, images=images):
         if "delta" in event:
             parts.append(event["delta"])
         elif "error" in event:

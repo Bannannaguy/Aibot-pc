@@ -35,10 +35,55 @@ WHISPER_MODEL = os.environ.get("NOVA_WHISPER_MODEL", "base")
 WHISPER_DEVICE = os.environ.get("NOVA_WHISPER_DEVICE", "cpu")
 # int8 uses less RAM and is faster on CPU.
 WHISPER_COMPUTE_TYPE = os.environ.get("NOVA_WHISPER_COMPUTE_TYPE", "int8")
+# Language hint ("en" by default so short phrases are not misdetected as other
+# languages). Set NOVA_WHISPER_LANGUAGE=auto (or empty) to auto-detect.
+_lang_env = os.environ.get("NOVA_WHISPER_LANGUAGE", "en").strip()
+WHISPER_LANGUAGE = None if _lang_env.lower() in ("", "auto") else _lang_env
+# Gentle context hint for names/words Nova hears often.
+WHISPER_INITIAL_PROMPT = os.environ.get(
+    "NOVA_WHISPER_PROMPT", "Nova, computer, workshop, robot, Python, Ollama."
+)
+# Microphone device: None/empty = Windows default input; index or name substring.
+_mic_env = os.environ.get("NOVA_MIC_DEVICE", "").strip()
+MIC_DEVICE = None if not _mic_env else (
+    int(_mic_env) if _mic_env.lstrip("-").isdigit() else _mic_env
+)
+# Voice-activity recording (used by Whisper_listen / web MIC):
+MIC_MAX_SECONDS = float(os.environ.get("NOVA_MIC_MAX_SECONDS", "20"))
+MIC_SILENCE_SECONDS = float(os.environ.get("NOVA_MIC_SILENCE_SECONDS", "1.2"))
+MIC_START_TIMEOUT = float(os.environ.get("NOVA_MIC_START_TIMEOUT", "8"))
 
 # Folder where microphone recordings are saved by default.
 RECORDINGS_DIR = CODE_DIR / "recordings"
 DEFAULT_RECORDING_FILE = RECORDINGS_DIR / "recording.wav"
+
+# ---- Camera settings -------------------------------------------------------
+# Webcam device index (0 is usually the built-in or first USB webcam).
+CAMERA_INDEX = int(os.environ.get("NOVA_CAMERA_INDEX", "0"))
+# Folder where explicitly saved camera photos are kept.
+CAPTURES_DIR = CODE_DIR / "captures"
+# Auto-delete saved `capture-*` photos after this many seconds (default 1 hour).
+# Photos taken only for chat attachments, snapshots, or blurts are kept in RAM
+# and never written to disk in the first place.
+CAPTURE_MAX_AGE = int(os.environ.get("NOVA_CAPTURE_MAX_AGE", "3600"))
+# Maximum number of `capture-*` files kept in Code/captures/ (0 keeps none).
+CAPTURE_KEEP = int(os.environ.get("NOVA_CAPTURE_KEEP", "20"))
+
+# ---- Blurt settings (spontaneous remarks) ----------------------------------
+# How often Nova blurts out a spontaneous remark (seconds). Default: 3 minutes.
+BLURT_INTERVAL = max(5, int(os.environ.get("NOVA_BLURT_INTERVAL", "180")))
+# Start blurting automatically when Nova starts ("1"/"0" or "true"/"false").
+BLURT_ENABLED = os.environ.get("NOVA_BLURT_ENABLED", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+)
+# Look through the webcam before blurting (falls back to text if unavailable).
+BLURT_CAMERA = os.environ.get("NOVA_BLURT_CAMERA", "0").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+)
 
 
 def _parse_keep_alive(value):

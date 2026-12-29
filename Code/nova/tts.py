@@ -28,6 +28,41 @@ from . import config
 # Only one voice object should be created even if two threads ask at once.
 _lock = threading.Lock()
 _voice = None  # filled in by load_voice(), kept loaded for faster speech
+# Serialize spoken playback so two threads never talk over each other, and
+# track a stop generation so cancelled/queued speech never plays after a stop.
+_speak_lock = threading.Lock()
+_gen_lock = threading.Lock()
+_stop_generation = 0
+
+
+def _get_stop_generation():
+    with _gen_lock:
+        return _stop_generation
+
+
+def stop_speaking():
+    """Immediately stop any Piper playback in progress and cancel queued speech.
+
+    Useful when the user presses the microphone button so Nova does not talk
+    over (or get recorded by) their voice.
+    """
+    global _stop_generation
+    with _gen_lock:
+        _stop_generation += 1
+    try:
+        import winsound
+
+        # Stops async playback and purges queued sounds for this process.
+        winsound.PlaySound(None, 0)
+        winsound.PlaySound(None, getattr(winsound, "SND_PURGE", 0x40))
+    except Exception:
+        pass
+    return True
+
+
+def is_speaking():
+    """Return True while Piper audio is actively playing through speakers."""
+    return _speak_lock.locked()
 
 
 def load_voice():
@@ -156,30 +191,37 @@ def speak(text, output_path=None, play=True):
     if not text:
         return None
 
-    if output_path is not None:
-        # Caller wants to keep the file.
-        path = synthesize_to_wav(text, output_path)
-        if play:
-            play_wav(path)
-        return path
+    gen = _get_stop_generation()
+    with _speak_lock:
+        # A stop_speaking() call while this request waited in line means the
+        # user cancelled speech (for example pressed MIC) - do not play now.
+        if gen != _get_stop_generation():
+            return None
 
-    # No output path: use a temporary file, play it, then delete it so audio
-    # files do not pile up on disk.
-    # delete=False is needed because Windows cannot open an already-open temp
-    # file by name; we delete it ourselves in finally.
-    temp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
-    temp_path = temp.name
-    temp.close()
-    try:
-        synthesize_to_wav(text, temp_path)
-        if play:
-            play_wav(temp_path)
-    finally:
-        # finally always runs, even if synthesis/playback failed.
+        if output_path is not None:
+            # Caller wants to keep the file.
+            path = synthesize_to_wav(text, output_path)
+            if play and gen == _get_stop_generation():
+                play_wav(path)
+            return path
+
+        # No output path: use a temporary file, play it, then delete it so audio
+        # files do not pile up on disk.
+        # delete=False is needed because Windows cannot open an already-open temp
+        # file by name; we delete it ourselves in finally.
+        temp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+        temp_path = temp.name
+        temp.close()
         try:
-            os.remove(temp_path)
-        except OSError:
-            pass
+            synthesize_to_wav(text, temp_path)
+            if play and gen == _get_stop_generation():
+                play_wav(temp_path)
+        finally:
+            # finally always runs, even if synthesis/playback failed.
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
     return None
 
 
@@ -221,7 +263,16 @@ def Piper_save(text, output_path="speech.wav"):
 
 def Piper_play(path):
     """Play an existing WAV file through the speakers."""
-    return play_wav(path)
+    gen = _get_stop_generation()
+    with _speak_lock:
+        if gen != _get_stop_generation():
+            return False
+        return play_wav(path)
+
+
+def Piper_stop_speaking():
+    """Stop Piper speech immediately and cancel any queued speech."""
+    return stop_speaking()
 
 
 # Lowercase aliases for people who prefer Python snake_case names.
@@ -229,3 +280,4 @@ piper_start = Piper_start
 piper_speak = Piper_speak
 piper_save = Piper_save
 piper_play = Piper_play
+piper_stop_speaking = Piper_stop_speaking

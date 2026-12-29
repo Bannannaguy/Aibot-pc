@@ -21,6 +21,8 @@ needed.
   Windows MCI recording and silence detection
 - **Voice output** with Piper text-to-speech and a VOICE toggle; mood tags and
   markdown are cleaned before speech
+- **Camera** with a CAM button (live browser preview plus PC webcam capture via
+  OpenCV) and optional photo attachments for vision-capable Ollama models
 - **Editable system prompt** stored in a plain text file
 - **Plug-in modules** discovered and started automatically
 - **Arduino-style Python library** in `Code/server.py`
@@ -39,6 +41,7 @@ needed.
   `NOVA_VOICE` at another `.onnx` file). Voice models are ignored by git via
   `voices/`, `*.onnx`, and `*.onnx.json` in `.gitignore`.
 - A microphone and speakers for voice features (optional)
+- A webcam for camera features (optional; OpenCV via `opencv-python`)
 - `ffmpeg` on `PATH` only if you want to transcribe non-WAV audio files
 
 ## Install
@@ -54,6 +57,16 @@ python -m pip install httpx ollama piper-tts faster-whisper
 
 Microphone recording uses the built-in Windows MCI API (`winmm.dll`) and audio
 playback uses `winsound`, so no extra audio packages are needed.
+
+For PC-side camera capture (`server.Camera_capture()` and the **PC SNAP**
+button), install OpenCV:
+
+```powershell
+python -m pip install opencv-python
+```
+
+The browser live preview and **SNAPSHOT** button work without OpenCV when
+Nova is opened from `localhost`/`127.0.0.1` (or HTTPS).
 
 ## Run
 
@@ -109,6 +122,7 @@ Set environment variables in PowerShell before starting Nova:
 | `NOVA_WHISPER_MODEL` | `base` | faster-whisper model size/name |
 | `NOVA_WHISPER_DEVICE` | `cpu` | Whisper device |
 | `NOVA_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
+| `NOVA_CAMERA_INDEX` | `0` | Webcam device index used by OpenCV (`Camera_start()` / `Camera_capture()`) |
 
 Legacy `AIBOT_MODEL`, `AIBOT_HOST`, and `AIBOT_PORT` variables are still
 accepted. Example:
@@ -133,6 +147,11 @@ Remove-Item Env:NOVA_HOST
   session.
 - **MIC** records from the microphone, transcribes with Whisper, and sends the
   text.
+- **CAM** opens the camera window. **SNAPSHOT** captures a photo (from the
+  browser preview, or automatically from the PC webcam if browser camera
+  access is unavailable), and **PC SNAP** always captures from the PC webcam
+  via OpenCV. Click **USE PHOTO** to attach it to your next message, then
+  **TRANSMIT**. Leave the text box empty to ask Nova to describe the photo.
 - **VOICE: ON/OFF** turns spoken replies on or off.
 - **MOOD** shows the current mood score and label.
 
@@ -191,6 +210,40 @@ heard, reply = server.listen_and_reply("question.wav")
 server.Piper_speak(reply)
 ```
 
+## Camera
+
+Nova captures webcam photos with OpenCV (`Code/nova/camera.py`), wrapped in the
+Arduino-style functions in `Code/server.py` and auto-started as the `camera`
+plug-in module:
+
+```python
+import sys
+sys.path.insert(0, "Code")
+import server
+
+server.Camera_start()                       # open the webcam now
+path = server.Camera_capture()              # returns Path in Code/captures/
+print("Saved photo to", path)
+server.Camera_stop()                        # release the webcam for other apps
+```
+
+Pass base64 JPEG/PNG strings in `images` when using Nova's chat helpers:
+
+```python
+import base64, server
+
+path = server.Camera_capture()
+b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+reply = server.Ollama_chat("What do you see in this photo?", images=[b64])
+server.Piper_speak(reply)
+```
+
+`NOVA_MODEL` must support vision/image input to describe photos. Sending an
+image to a text-only model returns a clear error suggesting a vision-capable
+`NOVA_MODEL`. Photos are saved in `Code/captures/` (ignored by git), and
+conversation history stays text-only so large base64 strings are not re-sent on
+later turns.
+
 ## Using Nova as a library
 
 All easy functions live in `Code/server.py`, using Arduino-style names:
@@ -211,20 +264,30 @@ text = server.Whisper_transcribe(path)
 heard, reply = server.listen_and_reply("question.wav")
 ```
 
-`Ollama_*`, `Whisper_*`, and `Piper_*` are the primary functions; shorter
-aliases (`chat`, `speak`, `listen`, etc.) also work. See
+`Ollama_*`, `Whisper_*`, `Piper_*`, and `Camera_*` are the primary functions;
+shorter aliases (`chat`, `speak`, `listen`, `camera_capture`, etc.) also work. See
 [`DOCUMENTATION.md`](./DOCUMENTATION.md) for every function, setting, endpoint,
 and example.
 
 ## Modules
 
 Modules are small plug-in files in `Code/nova/modules/` that are discovered and
-started automatically. Starter templates are included:
+started automatically.
+
+Built-in enabled module:
+
+- `camera.py` — opens the webcam via `nova.camera`, captures photos with
+  `MODULE.capture()` (or `MODULE.capture_frame(path)`), and releases the
+  camera on shutdown. If no camera or OpenCV is available at startup, Nova
+  still runs and reports the reason in the module status.
+
+Starter templates are also included:
 
 - `_template.py` — generic module
 - `_template_piper_tts.py` — Piper text-to-speech module
 - `_template_whisper_stt.py` — Whisper speech-to-text module
-- `_template_camera.py` — camera starter
+- `_template_camera.py` — starting point for custom camera hardware (such as
+  picamera2)
 
 To create one:
 
@@ -252,6 +315,7 @@ Code/
     mood.py                persistent mood and sentiment updates
     tts.py                 Piper text-to-speech + winsound playback
     stt.py                 Whisper speech-to-text + Windows MCI recording
+    camera.py              OpenCV webcam capture and image helpers
     html_server.py         web routes and static file server
     modules/               auto-discovered plug-ins and templates
   static/                  sci-fi HTML/CSS/JS interface
@@ -272,7 +336,7 @@ voices/                    local Piper voice models (ignored by git)
 | `GET` | `/api/state` | Model names, prompt, history, mood, pending updates |
 | `GET` | `/api/mood` | Current mood and label |
 | `GET` | `/api/memories` | Saved memories and category list |
-| `POST` | `/api/chat` | Stream a chat reply as newline-separated JSON |
+| `POST` | `/api/chat` | Stream a chat reply as newline-separated JSON; optional `"images": ["<base64>", ...]` (up to 4 JPEG/PNG images) |
 | `POST` | `/api/mood` | Set mood (`{"mood": 0}`) or adjust (`{"delta": 1}`) |
 | `POST` | `/api/reset` | Clear conversation history |
 | `POST` | `/api/prompt` | Save a new system prompt (`{"system_prompt": "..."}`) |
@@ -280,6 +344,10 @@ voices/                    local Piper voice models (ignored by git)
 | `POST` | `/api/memories/delete` | Delete a memory (`{"text": "..."}`) |
 | `POST` | `/api/voice/listen` | Record and transcribe with Whisper |
 | `POST` | `/api/voice/speak` | Speak text aloud with Piper |
+| `GET` | `/api/camera/status` | Camera status (`opencv_installed`, `opened`, `index`) |
+| `POST` | `/api/camera/capture` | Capture a photo with the PC webcam (OpenCV) → `{"ok": true, "filename": ..., "url": "/captures/..."}` |
+| `POST` | `/api/camera/save` | Save a base64 snapshot (`{"image": "<base64 or data URL>"}`) → same result shape |
+| `GET` | `/captures/<filename>` | View a saved photo from `Code/captures/` |
 
 ## Examples
 
@@ -289,6 +357,7 @@ Runnable scripts live in `Code/examples/`:
 .\.venv\Scripts\python.exe Code\examples\chat_example.py
 .\.venv\Scripts\python.exe Code\examples\stt_example.py recording.wav
 .\.venv\Scripts\python.exe Code\examples\tts_example.py
+.\.venv\Scripts\python.exe Code\examples\camera_example.py
 .\.venv\Scripts\python.exe Code\examples\voice_chat_example.py question.wav
 .\.venv\Scripts\python.exe Code\examples\arduino_style_example.py
 ```
@@ -304,6 +373,15 @@ Runnable scripts live in `Code/examples/`:
   switches, and test in Windows Voice Recorder. MCI can record from the device
   while the signal is still silent (as happened on the development PC's AMD
   Microphone Array); try another microphone if needed.
+- **Camera capture fails / "Could not open camera"** — install `opencv-python`
+  (`python -m pip install opencv-python`), close other apps using the webcam
+  (Teams, Zoom, Camera app), allow desktop app camera access in Windows
+  **Settings → Privacy & security → Camera**, and try another device index with
+  `$env:NOVA_CAMERA_INDEX="1"`. Over plain HTTP on a LAN address, browsers block
+  `getUserMedia`, so use **PC SNAP** or open `http://127.0.0.1:8765` locally.
+- **Nova cannot describe an attached photo** — check that `NOVA_MODEL` supports
+  vision input. Photos are still saved to `Code/captures/` even when the chat
+  model is text-only.
 - **Piper sounds glitchy or reads symbols** — mood tags and markdown are already
   stripped before synthesis. Confirm the `.onnx` voice has its matching
   `.onnx.json` next to it and test with `server.Piper_save(..., play=False)`.

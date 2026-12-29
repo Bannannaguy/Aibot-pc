@@ -480,6 +480,65 @@ html, body {
 
 .input-bar .btn.primary { padding: 0 20px; }
 
+.attachment-wrap {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.attachment-wrap img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border: 1px solid var(--line-strong);
+  display: block;
+}
+.attachment-remove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 18px;
+  height: 18px;
+  font-size: 0.75rem;
+  line-height: 1;
+  background: var(--bg);
+}
+.msg-image {
+  display: block;
+  max-width: min(360px, 100%);
+  max-height: 280px;
+  border: 1px solid var(--line-strong);
+  margin-bottom: 8px;
+}
+
+/* ---------- Camera modal ---------- */
+.camera-stage {
+  position: relative;
+  width: 100%;
+  min-height: 260px;
+  max-height: 55vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(3, 12, 22, 0.92);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.camera-stage video,
+.camera-stage img {
+  width: 100%;
+  max-height: 55vh;
+  object-fit: contain;
+  display: block;
+}
+.camera-placeholder {
+  position: absolute;
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+
 /* ---------- Modal ---------- */
 .modal-backdrop {
   position: fixed;
@@ -639,6 +698,9 @@ html, body {
   .messages { padding: 14px 12px 10px; }
   .msg { max-width: 94%; }
   .session-banner { padding: 8px 12px; font-size: 0.6rem; }
-  .input-bar .btn.primary { padding: 0 12px; }
+  .input-bar { flex-wrap: wrap; }
+  .input-wrap { flex: 1 1 100%; }
+  .input-bar .btn { flex: 1; }
+  .input-bar .btn.primary { padding: 10px 12px; }
   .input-bar .btn .btn-label-extra { display: none; }
 }

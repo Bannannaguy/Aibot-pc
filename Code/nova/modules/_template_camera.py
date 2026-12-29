@@ -1,7 +1,8 @@
-"""Template for a camera module.
+"""Template for a custom camera module.
 
-Copy to `camera.py` and set `enabled = True` when your camera software is
-installed. Fill in the capture logic for picamera2, OpenCV, or another driver.
+Nova now ships a working OpenCV webcam module in `camera.py` (using
+`Code/nova/camera.py`). Keep this file only as a starting point if you want to
+replace it with custom hardware such as picamera2.
 """
 
 from .base import NovaModule

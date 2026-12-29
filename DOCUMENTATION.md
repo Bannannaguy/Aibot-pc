@@ -10,6 +10,7 @@ functions say which tool they control:
 - `Ollama_*` — chat and model control
 - `Whisper_*` — speech-to-text
 - `Piper_*` — text-to-speech
+- `Camera_*` — webcam photo capture
 
 Shorter aliases (`chat`, `stream_chat`, `speak`, `listen`, `transcribe`, etc.)
 are also provided for compatibility.
@@ -33,7 +34,8 @@ ollama pull qwen3.5:0.8b
 ```
 
 Place a Piper voice at `voices/glados/glados_piper_medium.onnx` (or set
-`NOVA_VOICE` to another `.onnx` file).
+`NOVA_VOICE` to another `.onnx` file). For PC webcam capture, also install
+OpenCV with `python -m pip install opencv-python`.
 
 ### Run the web interface
 
@@ -86,6 +88,13 @@ server.Piper_start()              # load Piper voice now
 server.Piper_speak("hello")       # say it out loud
 server.Piper_save("hello", "out.wav")  # save WAV without playing
 server.Piper_play("out.wav")      # play an existing WAV
+
+# Camera (webcam via OpenCV)
+server.Camera_start()             # open webcam now -> True
+server.Camera_capture()           # take photo -> Path in Code/captures/
+server.Camera_capture("shot.jpg") # take photo to a specific file
+server.Camera_status()            # dict: opencv_installed, opened, available, index
+server.Camera_stop()              # release webcam
 ```
 
 ---
@@ -104,6 +113,7 @@ Code/
     mood.py            <-- mood value
     tts.py             <-- Piper text-to-speech + winsound playback
     stt.py             <-- Whisper speech-to-text + Windows MCI recording
+    camera.py          <-- OpenCV webcam capture and image helpers
     html_server.py     <-- web routes and static files
     modules/           <-- auto-loaded plug-in modules + templates
   examples/            <-- small example scripts
@@ -171,20 +181,24 @@ if server.Ollama_start():
     print("Ollama is ready")
 ```
 
-#### `server.Ollama_chat(message)`
+#### `server.Ollama_chat(message, images=None)`
 
 Sends one message to Ollama and returns Nova's complete reply as a string. Mood
-and memory updates happen automatically.
+and memory updates happen automatically. `images` is an optional list of up to
+4 base64 JPEG/PNG strings (or `data:image/...;base64,...` URLs) and requires a
+vision-capable `NOVA_MODEL`. Chat history stores only text, so images are sent
+only for the current turn.
 
 ```python
 reply = server.Ollama_chat("What are you working on today?")
 print(reply)
 ```
 
-#### `server.Ollama_stream(message)`
+#### `server.Ollama_stream(message, images=None)`
 
 A generator that yields reply text pieces as Ollama writes them. This is what
-the web interface uses for its streaming **TRANSMIT** button.
+the web interface uses for its streaming **TRANSMIT** button. Also accepts
+optional base64 `images`.
 
 ```python
 for piece in server.Ollama_stream("Tell me a short joke"):
@@ -468,6 +482,77 @@ In the **web interface**:
 
 ---
 
+### Camera (webcam)
+
+Implemented in `Code/nova/camera.py` and wrapped by `server.py`. Uses OpenCV
+(`cv2`), imported lazily so Nova runs even when OpenCV or a webcam is missing.
+Captures use DirectShow (`CAP_DSHOW`) on Windows with automatic fallback to the
+default backend, and reuse a single shared camera handle protected by a lock.
+
+#### `server.Camera_start(index=None)`
+
+Opens the webcam immediately and warms it up. Returns `True` on success; raises
+`RuntimeError` if OpenCV is not installed or no camera can be opened. `index`
+defaults to `NOVA_CAMERA_INDEX` (`0`).
+
+#### `server.Camera_capture(output_path=None, index=None)`
+
+Takes one photo from the webcam and returns its `Path`.
+
+- `output_path`: Optional `.jpg`/`.jpeg`/`.png` file path. Defaults to a
+  timestamped file in `Code/captures/` (`capture-YYYYMMDD-HHMMSS-mmm.jpg`).
+- `index`: Optional camera index overriding `NOVA_CAMERA_INDEX` for this call.
+
+Lowercase alias: `server.camera_capture`.
+
+```python
+path = server.Camera_capture()
+print("Saved:", path)
+```
+
+#### `server.Camera_stop()`
+
+Releases the webcam so other applications can use it. Also called automatically
+on process exit (`atexit`) and by the `camera` plug-in module's `stop()`.
+
+#### `server.Camera_status()`
+
+Returns `{"opencv_installed": bool, "opened": bool, "available": bool, "index": int}`.
+
+#### Asking Nova about a photo
+
+`server.Ollama_chat(text, images=[base64_jpeg])`, `server.Ollama_stream(...)`,
+`server.chat(...)`, and `server.stream_chat(...)` all accept optional `images`
+(list of up to 4 base64 JPEG/PNG strings or data URLs). Images are attached to
+that turn's Ollama `user` message only; history and memory jobs use text only.
+
+```python
+import base64, server
+
+photo = server.Camera_capture()
+b64 = base64.b64encode(photo.read_bytes()).decode("ascii")
+reply = server.Ollama_chat("Describe what you see.", images=[b64])
+```
+
+If the configured `NOVA_MODEL` does not support image input, Nova yields/raises
+an error explaining that a vision-capable `NOVA_MODEL` is needed.
+
+#### Camera in the web interface
+
+Click **CAM** to open the optical feed modal:
+
+- **SNAPSHOT** grabs a frame from the browser camera preview (saving a copy to
+  `Code/captures/` via `POST /api/camera/save`). If browser camera access is
+  unavailable (for example over plain HTTP on a LAN address, or permission
+  denied), it automatically falls back to PC webcam capture.
+- **PC SNAP** captures directly from the PC webcam via OpenCV
+  (`POST /api/camera/capture`) and displays the saved photo.
+- **RETAKE** returns to the live preview. **USE PHOTO** attaches the photo to
+  the message input; press **TRANSMIT** to send it (empty text defaults to
+  `"What do you see in this photo?"`).
+
+---
+
 ### Modules
 
 #### `server.Modules_start()`
@@ -544,6 +629,7 @@ Set environment variables before starting Nova:
 | `NOVA_WHISPER_MODEL` | `base` | faster-whisper model size/name |
 | `NOVA_WHISPER_DEVICE` | `cpu` | Whisper device |
 | `NOVA_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
+| `NOVA_CAMERA_INDEX` | `0` | Webcam device index used by OpenCV |
 
 `_parse_keep_alive()` sends bare integers (`-1`, `0`, `3600`) as JSON numbers
 and duration strings (`"5m"`, `"24h"`) as strings, matching Ollama's API.
@@ -575,7 +661,7 @@ JSON endpoints send `Content-Type: application/json`.
 | `GET` | `/api/state` | `model`, `decision_model`, `system_prompt`, `history`, `mood`, `mood_label`, `pending_updates` |
 | `GET` | `/api/mood` | Current mood and label |
 | `GET` | `/api/memories` | `memories` list and `categories` |
-| `POST` | `/api/chat` | `{"message": "..."}` → NDJSON lines `{"delta": "..."}` and a final `{"done": true}` |
+| `POST` | `/api/chat` | `{"message": "...", "images": ["<base64>", ...]}` (`images` optional) → NDJSON lines `{"delta": "..."}` and a final `{"done": true}` |
 | `POST` | `/api/mood` | `{"mood": 0}` or `{"delta": 1}` → updated mood payload |
 | `POST` | `/api/reset` | `{}` → `{"ok": true}`; clears history only |
 | `POST` | `/api/prompt` | `{"system_prompt": "..."}` → `{"ok": true}`; starts a new session |
@@ -583,6 +669,10 @@ JSON endpoints send `Content-Type: application/json`.
 | `POST` | `/api/memories/delete` | `{"text": "..."}` → deletion result |
 | `POST` | `/api/voice/listen` | Optional `{"seconds": 5}` (1–30) → record + transcribe with Whisper, returns `{"ok": true, "text": "..."}` |
 | `POST` | `/api/voice/speak` | `{"text": "..."}` → speak with Piper, returns `{"ok": true}` |
+| `GET` | `/api/camera/status` | `{"ok": true, "opencv_installed": bool, "opened": bool, "available": bool, "index": int}` |
+| `POST` | `/api/camera/capture` | Optional `{"index": 0}` → captures with PC webcam via OpenCV, returns `{"ok": true, "filename": ..., "url": "/captures/...", "path": ...}` (503 on failure) |
+| `POST` | `/api/camera/save` | `{"image": "<base64 or data URL>"}` (JPEG/PNG, max 15 MB) → saves to `Code/captures/` and returns same payload (400 on invalid image) |
+| `GET` | `/captures/<filename>` | Serves a saved `capture-*` `.jpg`/`.jpeg`/`.png` image from `Code/captures/` |
 
 ---
 
@@ -618,12 +708,20 @@ class MyModule(NovaModule):
 MODULE = MyModule()
 ```
 
+Built-in module:
+
+- `camera.py` (`name = "camera"`, enabled by default) — starts the OpenCV webcam
+  on startup. If OpenCV or a webcam is missing, it logs a warning and keeps Nova
+  running (`started` is `False` and `status()["error"]` explains why). Calling
+  `MODULE.capture(output_path=None)` or `MODULE.capture_frame(path)` captures
+  and saves a photo; `stop()` releases the webcam.
+
 Available templates:
 
 - `_template.py` — generic module
 - `_template_piper_tts.py` — speaks replies using `nova.tts`
 - `_template_whisper_stt.py` — hears audio using `nova.stt`
-- `_template_camera.py` — camera starter
+- `_template_camera.py` — starter for custom camera hardware (e.g. picamera2)
 
 Modules can call `self.app.get_reply(text)` or
 `self.app.stream_chat_response(text)` to talk to Nova.
@@ -639,6 +737,8 @@ Ready-to-run scripts live in `Code/examples/`:
   `Whisper_transcribe()`, `Ollama_chat()`, `Piper_speak()`, and `Ollama_stop()`
 - `tts_example.py` — save spoken audio with `Piper_speak(..., play=False)`
 - `stt_example.py` — transcribe a WAV file with `Whisper_transcribe()`
+- `camera_example.py` — capture a photo with `Camera_capture()` (`--ask` also
+  sends it to Ollama as an image and speaks the reply)
 - `voice_chat_example.py` — audio input -> `Whisper_transcribe()` ->
   `Ollama_chat()` -> `Piper_speak()`
 
@@ -648,6 +748,7 @@ Run one from the project folder:
 .\.venv\Scripts\python.exe Code\examples\chat_example.py
 .\.venv\Scripts\python.exe Code\examples\stt_example.py recording.wav
 .\.venv\Scripts\python.exe Code\examples\tts_example.py
+.\.venv\Scripts\python.exe Code\examples\camera_example.py
 .\.venv\Scripts\python.exe Code\examples\voice_chat_example.py question.wav
 .\.venv\Scripts\python.exe Code\examples\arduino_style_example.py
 ```
@@ -666,6 +767,19 @@ sounds wrong, verify the `.onnx` file has its matching `.onnx.json` beside it
 and try saving a test WAV with `server.Piper_save("Testing one two three", "test.wav", play=False)`.
 Piper writes the WAV header at its own sample rate, so avoid converting it with
 a tool that forces a mismatched rate.
+
+**Camera capture fails or "Could not open camera N"**
+Install `opencv-python` (`python -m pip install opencv-python`), make sure no
+other app (Teams, Zoom, Windows Camera) has exclusive access to the webcam, allow
+camera access for desktop apps in Windows **Settings → Privacy & security →
+Camera**, and check `NOVA_CAMERA_INDEX` (try `1` if you have multiple cameras).
+In a browser opened over `http://<lan-ip>:8765`, `getUserMedia` is blocked by the
+browser — use **PC SNAP** instead or open `http://127.0.0.1:8765` on the PC.
+
+**Nova replies that image processing failed**
+`NOVA_MODEL` must support vision/image input to answer questions about photos.
+Text-only models can still be used for normal chat, and photos are saved in
+`Code/captures/` either way.
 
 **Microphone not working / "captured only silence"**
 Nova records through the Windows MCI API (`winmm.dll`). If recording fails:

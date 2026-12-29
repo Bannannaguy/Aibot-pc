@@ -15,6 +15,7 @@
   const moodChip = $("moodChip");
 
   const voiceBtn = $("voiceBtn");
+  const blurtBtn = $("blurtBtn");
   const micBtn = $("micBtn");
   const promptBtn = $("promptBtn");
   const promptModal = $("promptModal");
@@ -34,6 +35,20 @@
   const memoryClose = $("memoryClose");
   const memoryDone = $("memoryDone");
   const memoryError = $("memoryError");
+
+  const camBtn = $("camBtn");
+  const cameraModal = $("cameraModal");
+  const cameraVideo = $("cameraVideo");
+  const cameraStill = $("cameraStill");
+  const cameraPlaceholder = $("cameraPlaceholder");
+  const cameraError = $("cameraError");
+  const cameraClose = $("cameraClose");
+  const cameraSnap = $("cameraSnap");
+  const cameraRetake = $("cameraRetake");
+  const cameraPcSnap = $("cameraPcSnap");
+  const attachmentWrap = $("attachmentWrap");
+  const attachmentThumb = $("attachmentThumb");
+  const attachmentRemove = $("attachmentRemove");
 
   const MEMORY_CATEGORIES = [
     { key: "short_term", label: "SHORT-TERM" },
@@ -55,6 +70,14 @@
   let memoryFilter = "all";
   let moodPollTimer = null;
   let moodPollCount = 0;
+  let cameraStream = null;
+  let cameraShot = null;
+  let pendingAttachment = null;
+  let cameraBusy = false;
+  let blurtEnabled = localStorage.getItem("nova.blurt") !== "0";
+  let blurtLastId = null;
+  let pendingBlurts = [];
+  let speechChain = Promise.resolve();
 
   // ---------- Rendering ----------
   // Convert <, >, &, quotes into safe HTML codes so user/model text cannot
@@ -110,13 +133,21 @@
 
     const meta = document.createElement("div");
     meta.className = "msg-meta";
+    const tagLabel = role === "user" ? "YOU" : opts.tag || "NOVA";
     meta.innerHTML =
-      `<span class="tag">${role === "user" ? "YOU" : "NOVA"}</span>` +
+      `<span class="tag">${escapeHtml(tagLabel)}</span>` +
       `<span class="time">${opts.time || timeLabel()}</span>`;
 
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
     bubble.innerHTML = formatText(content);
+    if (opts.imageUrl) {
+      const img = document.createElement("img");
+      img.className = "msg-image";
+      img.src = opts.imageUrl;
+      img.alt = "Camera photo";
+      bubble.insertBefore(img, bubble.firstChild);
+    }
 
     wrap.appendChild(meta);
     wrap.appendChild(bubble);
@@ -141,6 +172,7 @@
     micBtn.disabled = value;
     resetBtn.disabled = value;
     promptBtn.disabled = value;
+    camBtn.disabled = value;
     statusDot.className = "dot" + (value ? " busy" : "");
     statusText.textContent = value ? "RECEIVING..." : "ONLINE";
   }
@@ -161,12 +193,96 @@
   }
 
   function speakReply(text) {
-    // Fire-and-forget: speak in the background so the chat stays responsive.
-    fetch("/api/voice/speak", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    }).catch(() => {});
+    // Queue speech in order so a blurt never talks over a chat reply (or
+    // another blurt). Each fetch finishes once the WAV finishes playing.
+    speechChain = speechChain
+      .then(() =>
+        fetch("/api/voice/speak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        })
+      )
+      .catch(() => {});
+  }
+
+  // ---------- Blurts (spontaneous remarks) ----------
+  function updateBlurtButton() {
+    blurtBtn.textContent = `BLURT: ${blurtEnabled ? "ON" : "OFF"}`;
+    blurtBtn.classList.toggle("active", blurtEnabled);
+    blurtBtn.title = blurtEnabled
+      ? "Nova blurts out random remarks about every 3 minutes. Click to turn off; double-click to blurt now."
+      : "Random blurts are off. Click to turn on; double-click to blurt once now.";
+  }
+
+  async function syncBlurtSettings(extra = {}) {
+    try {
+      const res = await fetch("/api/blurt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: blurtEnabled, ...extra }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (blurtLastId === null && typeof data.last_id === "number") {
+        blurtLastId = data.last_id;
+      }
+    } catch (_) {
+      // Server offline or restarting; polling will retry.
+    }
+  }
+
+  function flushBlurts() {
+    // Never interleave blurts with an active reply stream or mic recording.
+    if (busy || recording) return;
+    while (pendingBlurts.length) {
+      const item = pendingBlurts.shift();
+      addMessage("assistant", item.text, { tag: "NOVA · BLURT" });
+      if (voiceEnabled) speakReply(item.text);
+    }
+  }
+
+  async function pollBlurts() {
+    try {
+      if (blurtLastId === null) {
+        // First poll: adopt the server's blurt setting (e.g. NOVA_BLURT_ENABLED)
+        // and only show blurts made from now on, not old ones.
+        const initRes = await fetch("/api/blurts?since=0", { cache: "no-store" });
+        if (!initRes.ok) return;
+        const initData = await initRes.json();
+        blurtLastId = typeof initData.last_id === "number" ? initData.last_id : 0;
+        if (typeof initData.enabled === "boolean") {
+          blurtEnabled = initData.enabled;
+          localStorage.setItem("nova.blurt", blurtEnabled ? "1" : "0");
+          updateBlurtButton();
+        }
+        return;
+      }
+      const res = await fetch(`/api/blurts?since=${blurtLastId}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (typeof data.last_id === "number" && data.last_id > blurtLastId) {
+        blurtLastId = data.last_id;
+      }
+      const items = (data.blurts || []).filter((item) => item && item.text);
+      // Manual requests always show; automatic blurts only when enabled, and
+      // keep just the newest one so old remarks never pile up while busy.
+      const manualQueued = pendingBlurts.filter((i) => i.manual);
+      const newManual = items
+        .filter((i) => i.manual)
+        .map((i) => ({ text: String(i.text), manual: true }));
+      const autoItems = items.filter((i) => !i.manual);
+      const nextAuto =
+        blurtEnabled && autoItems.length
+          ? [{ text: String(autoItems[autoItems.length - 1].text), manual: false }]
+          : [];
+      pendingBlurts = [...manualQueued, ...newManual, ...nextAuto].slice(-3);
+      flushBlurts();
+    } catch (_) {
+      // Ignore transient network errors and retry on the next tick.
+    }
   }
 
   async function listenMessage() {
@@ -315,12 +431,15 @@
   }
 
   async function sendMessage() {
-    const text = inputEl.value.trim();
-    if (!text || busy) return;
+    const rawText = inputEl.value.trim();
+    const attachment = pendingAttachment;
+    if ((!rawText && !attachment) || busy) return;
 
+    const text = rawText || "What do you see in this photo?";
     inputEl.value = "";
+    clearAttachment();
     autoResize();
-    addMessage("user", text);
+    addMessage("user", text, attachment ? { imageUrl: attachment.dataUrl } : {});
 
     const reply = addMessage("assistant", "", { time: "--:--" });
     reply.bubble.classList.add("cursor-blink");
@@ -334,7 +453,11 @@
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify(
+          attachment
+            ? { message: text, images: [attachment.base64] }
+            : { message: text }
+        ),
       });
 
       if (!res.ok || !res.body) {
@@ -406,6 +529,7 @@
         refreshMood();
         scheduleMoodRefresh();
       }
+      flushBlurts();
       inputEl.focus();
     }
   }
@@ -611,6 +735,183 @@
     }
   }
 
+  // ---------- Camera ----------
+  function stopCameraStream() {
+    if (cameraStream) {
+      for (const track of cameraStream.getTracks()) track.stop();
+      cameraStream = null;
+    }
+    cameraVideo.srcObject = null;
+  }
+
+  function showCameraError(message) {
+    if (message) {
+      cameraError.textContent = message;
+      cameraError.classList.remove("hidden");
+    } else {
+      cameraError.textContent = "";
+      cameraError.classList.add("hidden");
+    }
+  }
+
+  function resetCameraPreview() {
+    cameraShot = null;
+    cameraStill.classList.add("hidden");
+    cameraStill.removeAttribute("src");
+    cameraVideo.classList.remove("hidden");
+    cameraSnap.textContent = "SNAPSHOT";
+    cameraRetake.disabled = true;
+  }
+
+  function showCameraShot(shot) {
+    cameraShot = shot;
+    stopCameraStream();
+    cameraVideo.classList.add("hidden");
+    cameraPlaceholder.classList.add("hidden");
+    cameraStill.src = shot.dataUrl;
+    cameraStill.classList.remove("hidden");
+    cameraSnap.textContent = "USE PHOTO";
+    cameraRetake.disabled = false;
+  }
+
+  function clearAttachment() {
+    pendingAttachment = null;
+    attachmentWrap.classList.add("hidden");
+    attachmentThumb.removeAttribute("src");
+  }
+
+  async function startCameraStream() {
+    resetCameraPreview();
+    showCameraError("");
+    stopCameraStream();
+    cameraPlaceholder.textContent = "Starting camera...";
+    cameraPlaceholder.classList.remove("hidden");
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      cameraPlaceholder.textContent =
+        "Browser preview needs localhost/HTTPS. Click PC SNAP or SNAPSHOT.";
+      return;
+    }
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      // User might have closed the modal while permission dialog was open.
+      if (cameraModal.classList.contains("hidden")) {
+        stopCameraStream();
+        return;
+      }
+      cameraVideo.srcObject = cameraStream;
+      await cameraVideo.play().catch(() => {});
+      cameraPlaceholder.classList.add("hidden");
+    } catch (err) {
+      stopCameraStream();
+      cameraPlaceholder.textContent = "Browser camera unavailable - use PC SNAP.";
+      showCameraError(
+        `Browser camera could not start (${err.message}). ` +
+          "Click SNAPSHOT or PC SNAP to capture using the PC webcam."
+      );
+    }
+  }
+
+  function openCameraModal() {
+    if (busy) return;
+    cameraError.textContent = "";
+    cameraModal.classList.remove("hidden");
+    startCameraStream();
+  }
+
+  function closeCameraModal() {
+    stopCameraStream();
+    cameraModal.classList.add("hidden");
+  }
+
+  function dataUrlBase64(dataUrl) {
+    const idx = dataUrl.indexOf(",");
+    return idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl;
+  }
+
+  function captureFromVideo() {
+    if (!cameraStream || cameraVideo.readyState < 2 || !cameraVideo.videoWidth) {
+      throw new Error("Browser camera stream is not ready.");
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = cameraVideo.videoWidth;
+    canvas.height = cameraVideo.videoHeight;
+    canvas.getContext("2d").drawImage(cameraVideo, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    return { dataUrl, base64: dataUrlBase64(dataUrl) };
+  }
+
+  async function captureFromPcWebcam() {
+    if (cameraBusy) return;
+    cameraBusy = true;
+    cameraSnap.disabled = true;
+    cameraPcSnap.disabled = true;
+    cameraRetake.disabled = true;
+    showCameraError("");
+    cameraPlaceholder.textContent = "Capturing from PC webcam...";
+    if (!cameraShot) {
+      cameraVideo.classList.add("hidden");
+      cameraPlaceholder.classList.remove("hidden");
+    }
+    try {
+      // Captures in RAM only (no photo file is written to disk).
+      const res = await fetch("/api/camera/capture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      const dataUrl =
+        data.data_url ||
+        `data:image/jpeg;base64,${data.image || ""}`;
+      if (!data.data_url && !data.image) {
+        throw new Error("Camera did not return an image.");
+      }
+      showCameraShot({ dataUrl, base64: dataUrlBase64(dataUrl) });
+    } catch (err) {
+      showCameraError(err.message);
+      if (!cameraShot) {
+        cameraPlaceholder.textContent = "Capture failed.";
+        cameraPlaceholder.classList.remove("hidden");
+      }
+    } finally {
+      cameraBusy = false;
+      cameraSnap.disabled = false;
+      cameraPcSnap.disabled = false;
+      cameraSnap.textContent = cameraShot ? "USE PHOTO" : "SNAPSHOT";
+      cameraRetake.disabled = !cameraShot;
+    }
+  }
+
+  async function handleCameraSnap() {
+    if (cameraBusy) return;
+    if (cameraShot) {
+      pendingAttachment = cameraShot;
+      attachmentThumb.src = cameraShot.dataUrl;
+      attachmentWrap.classList.remove("hidden");
+      closeCameraModal();
+      inputEl.focus();
+      return;
+    }
+    if (cameraStream && cameraVideo.readyState >= 2) {
+      try {
+        // Browser canvas snapshot stays in page memory; nothing saved to disk.
+        const shot = captureFromVideo();
+        showCameraShot(shot);
+        return;
+      } catch (err) {
+        showCameraError(err.message);
+      }
+    }
+    // Fallback when browser camera isn't available (for example LAN over HTTP).
+    await captureFromPcWebcam();
+  }
+
   // ---------- Input ----------
   function autoResize() {
     inputEl.style.height = "auto";
@@ -634,6 +935,15 @@
     voiceEnabled = !voiceEnabled;
     localStorage.setItem("nova.voice", voiceEnabled ? "1" : "0");
     updateVoiceButton();
+  });
+  blurtBtn.addEventListener("click", () => {
+    blurtEnabled = !blurtEnabled;
+    localStorage.setItem("nova.blurt", blurtEnabled ? "1" : "0");
+    updateBlurtButton();
+    syncBlurtSettings();
+  });
+  blurtBtn.addEventListener("dblclick", () => {
+    syncBlurtSettings({ trigger: true });
   });
   resetBtn.addEventListener("click", resetSession);
 
@@ -659,15 +969,30 @@
     if (e.target === memoryModal) closeMemoryModal();
   });
 
+  camBtn.addEventListener("click", openCameraModal);
+  cameraClose.addEventListener("click", closeCameraModal);
+  cameraSnap.addEventListener("click", handleCameraSnap);
+  cameraPcSnap.addEventListener("click", () => captureFromPcWebcam());
+  cameraRetake.addEventListener("click", startCameraStream);
+  cameraModal.addEventListener("click", (e) => {
+    if (e.target === cameraModal) closeCameraModal();
+  });
+  attachmentRemove.addEventListener("click", clearAttachment);
+  window.addEventListener("beforeunload", stopCameraStream);
+
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (!promptModal.classList.contains("hidden")) closePromptModal();
     if (!memoryModal.classList.contains("hidden")) closeMemoryModal();
+    if (!cameraModal.classList.contains("hidden")) closeCameraModal();
   });
 
   // ---------- Boot ----------
   window.mic_pressed = mic_pressed;
   updateVoiceButton();
+  updateBlurtButton();
+  pollBlurts();
+  setInterval(pollBlurts, 5000);
   loadState();
   inputEl.focus();
 })();

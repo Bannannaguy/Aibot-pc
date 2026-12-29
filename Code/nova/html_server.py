@@ -7,7 +7,7 @@ can reuse the same backend without going through HTTP.
 
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from . import backend, config, ollama
 
@@ -24,8 +24,17 @@ STATIC_DIR = config.STATIC_DIR
 #   POST /api/prompt     -> save a new system prompt
 #   POST /api/memories   -> add a memory
 #   POST /api/memories/delete -> remove a memory
-#   POST /api/voice/listen    -> record mic + transcribe with Whisper
+#   POST /api/voice/listen    -> record PC mic (VAD) + transcribe with Whisper
+#   POST /api/voice/transcribe-> transcribe a browser-recorded base64 WAV clip
+#   POST /api/voice/stop      -> stop Nova speech immediately (mic pressed)
+#   GET  /api/voice/mic       -> microphone devices and STT status
 #   POST /api/voice/speak     -> speak text aloud with Piper
+#   GET  /api/camera/status   -> camera status (OpenCV installed, open, index)
+#   POST /api/camera/capture  -> capture with PC webcam (in RAM unless save:true)
+#   POST /api/camera/save     -> save a base64 snapshot from the browser
+#   GET  /captures/<file>     -> view a saved camera photo
+#   GET  /api/blurts          -> new spontaneous blurts (?since=<last_id>)
+#   POST /api/blurt           -> set blurt enabled/camera/interval or trigger one
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -90,8 +99,34 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(backend.get_mood_payload())
         elif route == "/api/memories":
             self.send_json(backend.get_memories_payload())
+        elif route == "/api/camera/status":
+            self.send_json(backend.get_camera_payload())
+        elif route == "/api/voice/mic":
+            self.handle_mic_status()
+        elif route == "/api/blurts":
+            query = parse_qs(urlparse(self.path).query)
+            since = query.get("since", ["0"])[0]
+            self.send_json(backend.get_blurts_payload(since=since))
+        elif route.startswith("/captures/"):
+            self.handle_capture_file(route[len("/captures/"):])
         else:
             self.send_json({"error": "Not found"}, 404)
+
+    def handle_capture_file(self, filename):
+        """Serve a saved photo from Code/captures/ safely (no path traversal)."""
+        from pathlib import Path
+
+        name = Path(filename).name
+        if name != filename or not name.startswith("capture-"):
+            self.send_json({"error": "Not found"}, 404)
+            return
+        ext = Path(name).suffix.lower()
+        content_types = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+        content_type = content_types.get(ext)
+        if not content_type:
+            self.send_json({"error": "Not found"}, 404)
+            return
+        self.serve_file(config.CAPTURES_DIR / name, content_type)
 
     # ---- POST routes -----------------------------------------------------
     def do_POST(self):
@@ -138,12 +173,31 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_listen(data)
         elif route == "/api/voice/speak":
             self.handle_speak(data)
+        elif route == "/api/voice/transcribe":
+            self.handle_transcribe(data)
+        elif route == "/api/voice/stop":
+            self.handle_voice_stop(data)
+        elif route == "/api/camera/capture":
+            self.handle_camera_capture(data)
+        elif route == "/api/camera/save":
+            self.handle_camera_save(data)
+        elif route == "/api/blurt":
+            self.handle_blurt(data)
         else:
             self.send_json({"error": "Not found"}, 404)
 
+    def handle_blurt(self, data):
+        """Enable/disable blurts, change interval/camera mode, or trigger one."""
+        try:
+            self.send_json(backend.configure_blurt(data))
+        except (ValueError, TypeError) as exc:
+            self.send_json({"error": str(exc)}, 400)
+
     def handle_chat(self, data):
         text = str(data.get("message", "")).strip()
-        if not text:
+        images = data.get("images")
+        has_images = isinstance(images, list) and len(images) > 0
+        if not text and not has_images:
             self.send_json({"error": "Empty message"}, 400)
             return
 
@@ -174,30 +228,133 @@ class Handler(BaseHTTPRequestHandler):
         import server
 
         try:
-            for piece in server.Ollama_stream(text):
+            for piece in server.Ollama_stream(text, images=images):
                 emit({"delta": piece})
         except Exception as exc:
             emit({"error": str(exc)})
             return
         emit({"done": True})
 
-    def handle_listen(self, data):
-        """Record from the microphone and return the Whisper transcription."""
+    def handle_camera_capture(self, data):
+        """Capture from the PC webcam. RAM-only unless `{"save": true}`."""
+        index = data.get("index")
         try:
-            seconds = int(data.get("seconds", 5))
+            if index is not None:
+                index = int(index)
         except (TypeError, ValueError):
-            seconds = 5
+            index = None
+        try:
+            if data.get("save"):
+                self.send_json(backend.capture_camera_photo(index=index))
+            else:
+                self.send_json(backend.capture_camera_image_base64(index=index))
+        except Exception as exc:
+            self.send_json({"error": f"Camera capture failed: {exc}"}, 503)
+
+    def handle_camera_save(self, data):
+        """Save a browser snapshot (base64 JPEG/PNG) to Code/captures/."""
+        image = data.get("image", "")
+        try:
+            self.send_json(backend.save_camera_photo(image))
+        except Exception as exc:
+            self.send_json({"error": f"Could not save image: {exc}"}, 400)
+
+    def handle_listen(self, data):
+        """Record from the PC microphone and return the Whisper transcription.
+
+        Uses voice-activity detection by default (`vad: true`) so recording
+        starts on speech and stops after a pause instead of a blind 5s window.
+        """
+        try:
+            seconds = float(data.get("seconds", 5))
+        except (TypeError, ValueError):
+            seconds = 5.0
         seconds = max(1, min(30, seconds))
+        try:
+            max_seconds = float(data.get("max_seconds", 20))
+        except (TypeError, ValueError):
+            max_seconds = 20.0
+        max_seconds = max(2, min(60, max_seconds))
+        vad = data.get("vad", True)
+        device = data.get("device")
 
         import server
 
         server._Mic_mark_pressed()
         try:
-            text = server.Whisper_listen(seconds=seconds)
+            text = server.Whisper_listen(
+                seconds=seconds,
+                device=device,
+                vad=bool(vad),
+                max_seconds=max_seconds,
+            )
         except Exception as exc:
-            self.send_json({"error": f"Voice input failed: {exc}"}, 503)
+            message = str(exc)
+            status = 409 if "already recording" in message.lower() else 503
+            self.send_json({"error": f"Voice input failed: {message}"}, status)
             return
-        self.send_json({"ok": True, "text": text})
+        self.send_json({"ok": True, "text": text, "empty": not bool(text)})
+
+    def handle_transcribe(self, data):
+        """Transcribe a browser-recorded base64 WAV clip (16-bit PCM WAV)."""
+        import base64
+        import binascii
+        import os
+        import tempfile
+
+        encoded = str(data.get("audio") or "").strip()
+        if not encoded:
+            self.send_json({"error": "Missing audio data"}, 400)
+            return
+        if encoded.startswith("data:"):
+            _header, _sep, encoded = encoded.partition(",")
+        if len(encoded) > 24 * 1024 * 1024:
+            self.send_json({"error": "Recording is too large (max ~18 MB)."}, 413)
+            return
+        try:
+            raw = base64.b64decode("".join(encoded.split()), validate=True)
+        except (binascii.Error, ValueError):
+            self.send_json({"error": "Audio is not valid base64."}, 400)
+            return
+        if len(raw) < 44 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+            self.send_json({"error": "Expected a WAV audio recording."}, 400)
+            return
+
+        import server
+
+        tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+        tmp_path = tmp.name
+        try:
+            tmp.write(raw)
+            tmp.close()
+            language = data.get("language")
+            text = server.Whisper_transcribe(tmp_path, language=language)
+        except Exception as exc:
+            self.send_json({"error": f"Speech recognition failed: {exc}"}, 503)
+            return
+        finally:
+            try:
+                tmp.close()
+            except Exception:
+                pass
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        self.send_json({"ok": True, "text": text, "empty": not bool(text)})
+
+    def handle_voice_stop(self, _data):
+        """Stop any speaking and cancel queued speech (user pressed MIC)."""
+        import server
+
+        server.Piper_stop_speaking()
+        self.send_json({"ok": True})
+
+    def handle_mic_status(self):
+        """Return microphone devices and STT status for diagnostics."""
+        import server
+
+        self.send_json({"ok": True, **server.Whisper_mic_status()})
 
     def handle_speak(self, data):
         """Speak text through the robot speakers using Piper."""

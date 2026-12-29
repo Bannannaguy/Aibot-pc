@@ -27,6 +27,7 @@
         <span class="chip" id="modelChip">MODEL: ...</span>
         <span class="chip mood-chip mood-zero" id="moodChip" title="Nova's mood (-5 mad to +5 happy)">MOOD: 0 NEUTRAL</span>
         <button class="btn ghost active" id="voiceBtn" type="button" title="Speak Nova's replies out loud">VOICE: ON</button>
+        <button class="btn ghost active" id="blurtBtn" type="button" title="Nova blurts out random remarks every few minutes. Click to toggle, double-click to blurt now.">BLURT: ON</button>
         <button class="btn ghost" id="memoryBtn" type="button">MEMORIES</button>
         <button class="btn ghost" id="promptBtn" type="button">SYSTEM PROMPT</button>
         <button class="btn ghost danger" id="resetBtn" type="button">NEW SESSION</button>
@@ -44,6 +45,10 @@
     <footer class="input-bar">
       <div class="input-wrap">
         <span class="prompt-caret" aria-hidden="true">&gt;</span>
+        <div class="attachment-wrap hidden" id="attachmentWrap">
+          <img id="attachmentThumb" alt="Attached camera photo">
+          <button class="icon-btn attachment-remove" id="attachmentRemove" type="button" title="Remove photo" aria-label="Remove photo">&times;</button>
+        </div>
         <textarea
           id="input"
           rows="1"
@@ -54,6 +59,9 @@
       </div>
       <button class="btn ghost" id="micBtn" type="button" title="Talk to Nova using the microphone">
         MIC
+      </button>
+      <button class="btn ghost" id="camBtn" type="button" title="Take a photo with your camera">
+        CAM
       </button>
       <button class="btn primary" id="sendBtn" type="button">
         TRANSMIT
@@ -114,6 +122,32 @@
       <p class="modal-error hidden" id="memoryError"></p>
       <div class="modal-actions">
         <button class="btn ghost" id="memoryDone" type="button">CLOSE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Camera modal -->
+  <div class="modal-backdrop hidden" id="cameraModal" role="dialog" aria-modal="true" aria-labelledby="cameraTitle">
+    <div class="modal camera-modal">
+      <div class="modal-header">
+        <h2 id="cameraTitle">CAMERA // OPTICAL FEED (TEMP)</h2>
+        <button class="icon-btn" id="cameraClose" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="camera-stage">
+        <video id="cameraVideo" autoplay playsinline muted></video>
+        <img id="cameraStill" class="hidden" alt="Camera snapshot preview">
+        <p id="cameraPlaceholder" class="camera-placeholder">Starting camera...</p>
+      </div>
+      <p class="modal-hint">
+        Snap a photo to attach it to your next message, then press TRANSMIT.
+        Snapshots stay in memory and are never saved to disk. If the browser
+        camera is blocked (for example over plain HTTP on LAN), use PC SNAP.
+      </p>
+      <p class="modal-error hidden" id="cameraError"></p>
+      <div class="modal-actions">
+        <button class="btn ghost" id="cameraRetake" type="button">RETAKE</button>
+        <button class="btn ghost" id="cameraPcSnap" type="button" title="Capture with the PC webcam using OpenCV">PC SNAP</button>
+        <button class="btn primary" id="cameraSnap" type="button">SNAPSHOT</button>
       </div>
     </div>
   </div>

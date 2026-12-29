@@ -1,8 +1,8 @@
 r"""Nova server: one easy place to find all the main functions.
 
 This file is like an Arduino library's main header: you import `server` and
-call simple functions to talk to Ollama, use memories, use mood, and use
-speech-to-text (Whisper) or text-to-speech (Piper).
+call simple functions to talk to Ollama, use memories, use mood, take photos
+(Camera), and use speech-to-text (Whisper) or text-to-speech (Piper).
 
 Run the web server (Windows PowerShell):
     .\.venv\Scripts\python.exe Code\server.py
@@ -36,6 +36,8 @@ if str(CODE_DIR) not in sys.path:
 # simpler names and keep the details in one place.
 from nova import (  # noqa: E402
     backend,
+    blurt,
+    camera,
     config,
     html_server,
     memory,
@@ -76,25 +78,26 @@ def initialize():
 
 
 # ---- Chat / Ollama ---------------------------------------------------------
-def chat(message):
+def chat(message, images=None):
     """Send one message to Ollama and return Nova's full reply as text.
 
     This also updates mood and saves memories, just like the web page does.
+    Pass `images` (a list of base64 JPEG/PNG strings) to ask about pictures.
 
     Example:
         reply = server.chat("What tools do you like?")
     """
     initialize()
     # backend.get_reply() collects all streamed chunks into one string.
-    return backend.get_reply(message)
+    return backend.get_reply(message, images=images)
 
 
-def chat_with_ollama(message):
+def chat_with_ollama(message, images=None):
     """Same as chat(). Kept as a more descriptive name."""
-    return chat(message)
+    return chat(message, images=images)
 
 
-def stream_chat(message):
+def stream_chat(message, images=None):
     """Send a message and yield reply text pieces as Ollama writes them.
 
     Use this when you want live text (for example, a voice module that starts
@@ -104,7 +107,7 @@ def stream_chat(message):
             print(piece, end="", flush=True)
     """
     initialize()
-    for event in backend.stream_chat_response(message):
+    for event in backend.stream_chat_response(message, images=images):
         if "delta" in event:
             yield event["delta"]
         elif "error" in event:
@@ -312,17 +315,18 @@ def Ollama_start(wait_seconds=15):
     return ollama.Ollama_start(wait_seconds=wait_seconds)
 
 
-def Ollama_chat(message):
+def Ollama_chat(message, images=None):
     """Send a message to Ollama through Nova and return the reply text.
 
     Same as chat(), but the name makes it clear which AI does the talking.
+    `images` is an optional list of base64 JPEG/PNG strings (vision models).
     """
-    return chat(message)
+    return chat(message, images=images)
 
 
-def Ollama_stream(message):
+def Ollama_stream(message, images=None):
     """Yield reply text pieces from Ollama as they are written."""
-    yield from stream_chat(message)
+    yield from stream_chat(message, images=images)
 
 
 def Ollama_stop():
@@ -335,22 +339,46 @@ def Whisper_start():
     return stt.Whisper_start()
 
 
-def Whisper_record(output_path=None, seconds=5):
-    """Record from the microphone and return the WAV file path.
+def Whisper_record(output_path=None, seconds=5, device=None, vad=False):
+    """Record from the microphone and return the WAV file path (16 kHz mono).
 
     With no output_path it saves to Code/recordings/recording.wav.
+    Pass device=index or a name substring to pick a specific microphone.
     """
-    return stt.Whisper_record(output_path=output_path, seconds=seconds)
+    return stt.Whisper_record(
+        output_path=output_path, seconds=seconds, device=device, vad=vad
+    )
 
 
-def Whisper_transcribe(audio_path):
+def Whisper_transcribe(audio_path, language=None):
     """Turn an audio file into text using Whisper."""
-    return stt.Whisper_transcribe(audio_path)
+    return stt.Whisper_transcribe(audio_path, language=language)
 
 
-def Whisper_listen(audio_path=None, seconds=5):
-    """Record from the mic (or use a file) and return the recognized text."""
-    return stt.Whisper_listen(audio_path=audio_path, seconds=seconds)
+def Whisper_listen(audio_path=None, seconds=5, device=None, vad=True, max_seconds=None):
+    """Record from the mic (or transcribe a file) and return recognized text.
+
+    With vad=True (default), recording starts on your voice and stops
+    automatically after a short silence. Pass vad=False to record exactly
+    `seconds` seconds.
+    """
+    return stt.Whisper_listen(
+        audio_path=audio_path,
+        seconds=seconds,
+        device=device,
+        vad=vad,
+        max_seconds=max_seconds,
+    )
+
+
+def Whisper_list_microphones():
+    """Return a list of available Windows microphones."""
+    return stt.Whisper_list_microphones()
+
+
+def Whisper_mic_status():
+    """Return microphone devices, busy state, and Whisper settings."""
+    return stt.Whisper_mic_status()
 
 
 def Piper_start():
@@ -373,6 +401,74 @@ def Piper_play(path):
     return tts.Piper_play(path)
 
 
+def Piper_stop_speaking():
+    """Stop Piper audio immediately and cancel any queued speech."""
+    return tts.Piper_stop_speaking()
+
+
+# ---- Camera (webcam) -------------------------------------------------------
+def Camera_start(index=None):
+    """Open the webcam now (OpenCV) and keep it ready. Returns True/False."""
+    return camera.Camera_start(index=index)
+
+
+def Camera_capture(output_path=None, index=None):
+    """Take one photo from the webcam and save it, returning the Path.
+
+    With no output_path it saves to Code/captures/capture-<timestamp>.jpg,
+    which is auto-deleted after NOVA_CAPTURE_MAX_AGE (default 1 hour) or once
+    more than NOVA_CAPTURE_KEEP (default 20) saved photos exist.
+    """
+    return camera.Camera_capture(output_path=output_path, index=index)
+
+
+def Camera_capture_base64(index=None):
+    """Take one photo in memory (base64 JPEG) without writing any file to disk."""
+    return camera.Camera_capture_base64(index=index)
+
+
+def Camera_cleanup():
+    """Delete expired/excess `capture-*` photos in Code/captures/ now."""
+    return camera.Camera_cleanup()
+
+
+def Camera_stop():
+    """Release the webcam so other programs can use it."""
+    return camera.Camera_stop()
+
+
+def Camera_status():
+    """Return a dictionary with camera status (index, opened, opencv_installed)."""
+    return camera.Camera_status()
+
+
+# ---- Blurts (spontaneous remarks) ------------------------------------------
+def Blurt_start(enabled=True):
+    """Start spontaneous blurts in the background (default every 3 minutes)."""
+    blurt.Blurt_configure(enabled=enabled)
+    return blurt.Blurt_start()
+
+
+def Blurt_stop():
+    """Stop the background blurt thread."""
+    return blurt.Blurt_stop()
+
+
+def Blurt_now():
+    """Trigger an immediate spontaneous blurt in the background."""
+    return blurt.Blurt_trigger_now()
+
+
+def Blurt_configure(enabled=None, camera=None, interval=None):
+    """Change blurt settings. interval is seconds (5-3600, default 180)."""
+    return blurt.Blurt_configure(enabled=enabled, camera=camera, interval=interval)
+
+
+def Blurt_status():
+    """Return current blurt settings and state."""
+    return blurt.Blurt_status()
+
+
 # Lowercase aliases in case you prefer Python snake_case names.
 ollama_start = Ollama_start
 ollama_chat = Ollama_chat
@@ -382,10 +478,24 @@ whisper_start = Whisper_start
 whisper_record = Whisper_record
 whisper_transcribe = Whisper_transcribe
 whisper_listen = Whisper_listen
+whisper_list_microphones = Whisper_list_microphones
+whisper_mic_status = Whisper_mic_status
 piper_start = Piper_start
 piper_speak = Piper_speak
 piper_save = Piper_save
 piper_play = Piper_play
+piper_stop_speaking = Piper_stop_speaking
+camera_start = Camera_start
+camera_capture = Camera_capture
+camera_capture_base64 = Camera_capture_base64
+camera_cleanup = Camera_cleanup
+camera_stop = Camera_stop
+camera_status = Camera_status
+blurt_start = Blurt_start
+blurt_stop = Blurt_stop
+blurt_now = Blurt_now
+blurt_configure = Blurt_configure
+blurt_status = Blurt_status
 
 
 # ---- Modules ---------------------------------------------------------------
