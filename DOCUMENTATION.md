@@ -839,11 +839,13 @@ Click **CAM** to open the optical feed modal:
 ### Blurts (spontaneous remarks)
 
 Implemented in `Code/nova/blurt.py` (background daemon thread named `nova-blurt`)
-and auto-started by the enabled `blurt` plug-in module during `Modules_start()`.
+and started by the `blurt` module declared explicitly in `Code/main.py`.
 
-- **Cadence:** every `NOVA_BLURT_INTERVAL` seconds (default `180` = 3 minutes,
-  minimum 5s at config load; `NOVA_BLURT_ENABLED` defaults to on, `NOVA_BLURT_CAMERA`
-  defaults to off).
+- **Cadence:** after `NOVA_BLURT_INTERVAL` seconds with no activity (default
+  `180` = 3 minutes, minimum 5s at config load; `NOVA_BLURT_ENABLED` defaults to
+  on, `NOVA_BLURT_CAMERA` defaults to on). Activity means a streaming chat
+  reply, an active PC/browser microphone, or Piper speech playback; the idle
+  countdown resets on activity and after each blurt finishes.
 - **Isolation from conversation state (read-only context):** blurts call
   `ollama.stream_chat` directly (`_run_model`) rather than `backend` chat
   functions. They *read* `backend.get_system_prompt()`, the current mood label,
@@ -852,20 +854,21 @@ and auto-started by the enabled `blurt` plug-in module during `Modules_start()`.
   Text blurts pick randomly from 8 varied `TEXT_TRIGGERS` (never repeating the
   immediately previous trigger index) and include the last 5 blurt texts (out of
   the last 8 kept) in a "do not repeat" instruction.
-- **Deferral (automatic blurts only):** `backend` calls `blurt.note_chat_start()`
-  and `blurt.note_chat_end()` around chat generation to maintain `_chat_active`
-  and `_last_user_activity`. When a scheduled blurt's deadline arrives, the loop
-  defers by 15s while `_chat_active > 0`, `stt.is_mic_active()` (PC `waveIn`
-  recording or reported browser mic recording), or fewer than 15s have passed
-  since the last chat activity. Manual triggers (`server.Blurt_now()`, double-click
-  on **BLURT**, or `{"trigger": true}` on `POST /api/blurt`) set `_manual_requested`
-  and run on the next loop wake-up even when `enabled` is `False`, bypassing the
-  deferral checks (generation itself is serialized with `_gen_lock`).
-- **Camera peeking (optional):** if `camera=True`, Nova captures a RAM-only frame
-  with `camera.Camera_capture_base64()` and calls the model with `CAMERA_PROMPT`
-  and `images` attached to the last message; on camera error, an empty result,
-  or a text-only model rejection it logs a note and falls back to the chosen
-  text trigger.
+- **Idle detection (automatic blurts only):** `backend` calls
+  `blurt.note_chat_start()` and `blurt.note_chat_end()` around chat generation to
+  maintain `_chat_active` and `_last_activity`; the loop also polls
+  `stt.is_mic_active()` (PC `waveIn` or browser mic) and `tts.is_speaking()`
+  once per second. Any activity resets `_last_activity`, and an automatic blurt
+  runs only once the full interval has passed with no activity. Manual triggers
+  (`server.Blurt_now()`, double-click on **BLURT**, or `{"trigger": true}` on
+  `POST /api/blurt`) set `_manual_requested` and run on the next loop wake-up
+  even when `enabled` is `False` (generation itself is serialized with
+  `_gen_lock`).
+- **Camera peeking (default on):** if `camera=True`, Nova captures a RAM-only
+  frame with `camera.Camera_capture_base64()` and calls the model with
+  `CAMERA_PROMPT` and `images` attached to the last message; on camera error,
+  an empty result, or a text-only model rejection it logs a note and falls back
+  to the chosen text trigger.
 - **Cleaning and in-memory queue:** `_clean_blurt` strips leading bracketed mood
   tags, surrounding single/double quotes, a leading `"Nova:"` prefix, and runs
   `tts.clean_text_for_speech`. Non-empty results are appended to an in-memory
@@ -927,18 +930,20 @@ or `GET /api/blurts?since=...` over HTTP. Over HTTP, `POST /api/blurt` calls
 
 ### Modules
 
-#### `server.Modules_start()`
+#### `server.Module_start(module)`
 
-Discovers `Code/nova/modules/*.py`, calls `setup(backend)` and `start()` on
-every enabled module, and returns their status list.
+Sets up and starts one module declared in `main.py` (for example
+`server.Module_start(camera_module)`), calling `setup(backend)` then `start()`
+when the module is enabled. Cleanly catches and logs startup errors. Returns
+the module's status dictionary.
 
-#### `server.Modules_stop()`
+#### `server.Module_stop(module)`
 
-Calls `stop()` on every started module.
+Calls `stop()` on that module if it was started.
 
 #### `server.Modules_list()`
 
-Returns status dictionaries for all discovered modules.
+Returns status dictionaries for all modules declared/started in `main.py`.
 
 ---
 
@@ -963,9 +968,13 @@ Closes the web server.
 Web mode (`python Code/main.py`) effectively runs:
 
 ```python
+from nova.modules.blurt import MODULE as blurt_module
+from nova.modules.camera import MODULE as camera_module
+
 web_server = server.Server_start()
 server.Ollama_start()
-server.Modules_start()
+server.Module_start(camera_module)
+server.Module_start(blurt_module)
 server.Whisper_start()
 server.Piper_start()
 try:
@@ -973,12 +982,14 @@ try:
 except KeyboardInterrupt:
     print("\nShutting down.")
 finally:
-    server.Modules_stop()
+    server.Module_stop(blurt_module)
+    server.Module_stop(camera_module)
     server.Server_stop(web_server)
     server.Ollama_stop()   # release chat/decision models from RAM
 ```
 
-`Code/main.py` uses only Arduino-style `server.py` functions. The `--chat` flag
+`Code/main.py` imports each module explicitly and starts/stops it individually
+with Arduino-style `server.py` functions. The `--chat` flag
 runs `chat_loop()` instead: it starts Ollama, Whisper, and Piper, loops on
 `input("You: ")`, and in a `finally` block calls `Piper_stop_speaking()` and
 `Ollama_stop()` so audio and models are cleaned up on exit.
@@ -1075,15 +1086,17 @@ JSON endpoints send `Content-Type: application/json`.
 
 ## Modules (Plug-ins)
 
-Nova modules are auto-discovered from `Code/nova/modules/`. Files starting with
-`_` (for example `_template.py`) are templates and are ignored. To create a
-real module:
+Nova modules live in `Code/nova/modules/` and are declared explicitly in
+`Code/main.py` (no automatic folder discovery). Files starting with `_` (for
+example `_template.py`) are templates. To create a real module:
 
 ```powershell
 Copy-Item Code\nova\modules\_template.py Code\nova\modules\my_module.py
 ```
 
-Edit the new file, set `enabled = True`, and restart Nova. A module looks like:
+Edit the new file, set `enabled = True`, import its `MODULE` in `Code/main.py`,
+and start it there with `server.Module_start(my_module)` (stop it with
+`server.Module_stop(my_module)`). A module looks like:
 
 ```python
 from .base import NovaModule
@@ -1105,7 +1118,7 @@ class MyModule(NovaModule):
 MODULE = MyModule()
 ```
 
-Built-in enabled modules:
+Built-in modules declared in `main.py`:
 
 - `camera.py` (`CameraModule`, `name = "camera"`, enabled by default) — starts
   the OpenCV webcam on startup via `camera.Camera_start()`. If OpenCV or a

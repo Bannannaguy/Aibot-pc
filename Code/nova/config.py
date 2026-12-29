@@ -69,7 +69,7 @@ CAPTURE_MAX_AGE = int(os.environ.get("NOVA_CAPTURE_MAX_AGE", "3600"))
 CAPTURE_KEEP = int(os.environ.get("NOVA_CAPTURE_KEEP", "20"))
 
 # ---- Blurt settings (spontaneous remarks) ----------------------------------
-# How often Nova blurts out a spontaneous remark (seconds). Default: 3 minutes.
+# Idle seconds with no mic/chat/speech before Nova blurts out. Default: 3 min.
 BLURT_INTERVAL = max(5, int(os.environ.get("NOVA_BLURT_INTERVAL", "180")))
 # Start blurting automatically when Nova starts ("1"/"0" or "true"/"false").
 BLURT_ENABLED = os.environ.get("NOVA_BLURT_ENABLED", "1").strip().lower() not in (
@@ -78,7 +78,7 @@ BLURT_ENABLED = os.environ.get("NOVA_BLURT_ENABLED", "1").strip().lower() not in
     "no",
 )
 # Look through the webcam before blurting (falls back to text if unavailable).
-BLURT_CAMERA = os.environ.get("NOVA_BLURT_CAMERA", "0").strip().lower() in (
+BLURT_CAMERA = os.environ.get("NOVA_BLURT_CAMERA", "1").strip().lower() in (
     "1",
     "true",
     "yes",

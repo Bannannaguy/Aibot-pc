@@ -20,6 +20,10 @@ if str(CODE_DIR) not in sys.path:
 # `server` gives us all the easy functions: Ollama_start(), Server_start(), etc.
 import server  # noqa: E402
 
+# Declare each module explicitly here instead of auto-starting every module file.
+from nova.modules.blurt import MODULE as blurt_module  # noqa: E402
+from nova.modules.camera import MODULE as camera_module  # noqa: E402
+
 
 def take_text():
     """Take one line of text from the user."""
@@ -111,8 +115,9 @@ def main():
     # Make sure Ollama is running and load the chat model.
     server.Ollama_start()
 
-    # Discover and start enabled plug-in modules (Piper, Whisper, camera, etc.).
-    server.Modules_start()
+    # Start each declared module individually (setup + start, in this order).
+    server.Module_start(camera_module)
+    server.Module_start(blurt_module)
 
     # Load speech-to-text (Whisper) and text-to-speech (Piper).
     server.Whisper_start()
@@ -124,7 +129,9 @@ def main():
     except KeyboardInterrupt:
         print("\nShutting down.")
     finally:
-        server.Modules_stop()
+        # Stop the declared modules in reverse order.
+        server.Module_stop(blurt_module)
+        server.Module_stop(camera_module)
         server.Server_stop(web_server)
         # Release the chat and decision models from Ollama RAM on exit.
         server.Ollama_stop()

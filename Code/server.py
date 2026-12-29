@@ -1,4 +1,4 @@
-r"""Nova server: one easy place to find all the main functions.
+"""Nova server: one easy place to find all the main functions.
 
 This file is like an Arduino library's main header: you import `server` and
 call simple functions to talk to Ollama, use memories, use mood, take photos
@@ -530,18 +530,18 @@ blurt_status = Blurt_status
 
 
 # ---- Modules ---------------------------------------------------------------
-def Modules_start():
-    """Discover, set up, and start all enabled plug-in modules."""
-    return modules.initialize_modules(backend)
+def Module_start(module):
+    """Set up and start one module declared in main.py (e.g. camera.MODULE)."""
+    return modules.start_module(module, backend)
 
 
-def Modules_stop():
-    """Stop all started plug-in modules."""
-    modules.shutdown_modules()
+def Module_stop(module):
+    """Stop one module declared in main.py."""
+    return modules.stop_module(module)
 
 
 def Modules_list():
-    """Return status dictionaries for all discovered modules."""
+    """Return status dictionaries for all declared/started modules."""
     return modules.list_modules()
 
 
@@ -550,7 +550,7 @@ def Server_start():
     """Prepare Nova for the web interface and return the server object.
 
     Loads saved state and creates the HTTP server. Call Ollama_start() to load
-    the chat model and Modules_start() to start plug-in modules.
+    the chat model and Module_start() for each module declared in main.py.
     """
     summary = initialize()
     web_server = html_server.create_server()
@@ -586,8 +586,8 @@ def run():
 
 
 # Lowercase aliases for people who prefer Python snake_case names.
-modules_start = Modules_start
-modules_stop = Modules_stop
+module_start = Module_start
+module_stop = Module_stop
 modules_list = Modules_list
 server_start = Server_start
 server_serve = Server_serve

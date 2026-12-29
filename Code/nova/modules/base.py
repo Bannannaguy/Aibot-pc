@@ -1,8 +1,9 @@
 """Base class for Nova add-on modules.
 
-New modules live in `Code/nova/modules/` and are discovered automatically by
-`main.py`. Think of them like Modulino modules: each one is small, focused, and
-plugs into the same lifecycle (`setup`, `start`, `stop`).
+New modules live in `Code/nova/modules/` and are declared explicitly in
+`main.py` (`Module_start` / `Module_stop`). Think of them like Modulino modules:
+each one is small, focused, and plugs into the same lifecycle (`setup`,
+`start`, `stop`).
 """
 
 

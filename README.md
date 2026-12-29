@@ -33,7 +33,7 @@ needed.
   VOICE is on), with optional webcam peeking, a **BLURT** toggle, and
   double-click-to-blurt-now
 - **Editable system prompt** stored in a plain text file
-- **Plug-in modules** discovered and started automatically
+- **Plug-in modules** declared and started individually in `Code/main.py`
 - **Arduino-style Python library** in `Code/server.py`
 
 ## Requirements
@@ -149,8 +149,8 @@ Set environment variables in PowerShell before starting Nova:
 | `NOVA_CAPTURE_MAX_AGE` | `3600` | Auto-delete saved `capture-*` photos older than this many seconds (`0` disables age cleanup) |
 | `NOVA_CAPTURE_KEEP` | `20` | Keep at most this many saved `capture-*` photos in `Code/captures/` (newest kept) |
 | `NOVA_BLURT_ENABLED` | `1` | Start with spontaneous blurts enabled (`0`/`false` to disable) |
-| `NOVA_BLURT_INTERVAL` | `180` | Seconds between automatic blurts (~3 minutes; range 5–3600) |
-| `NOVA_BLURT_CAMERA` | `0` | `1` lets Nova peek through the webcam (RAM only) before blurting, falling back to text if unavailable |
+| `NOVA_BLURT_INTERVAL` | `180` | Idle seconds (no mic, chat, or speech) before an automatic blurt (~3 minutes; range 5–3600) |
+| `NOVA_BLURT_CAMERA` | `1` | `1` lets Nova take a RAM-only webcam snapshot and comment on what it sees, falling back to text if unavailable |
 | `NOVA_MAX_SHORT_TERM_MEMORIES` | `10` | Rolling cap on `short_term` memories (oldest dropped) |
 | `NOVA_MAX_GENERAL_MEMORIES` | `20` | Rolling cap on `general` memories (oldest dropped) |
 | `NOVA_MAX_INJECTED_MEMORIES` | `6` | Max memories included with one chat turn |
@@ -309,8 +309,10 @@ heard, reply = server.listen_and_reply("question.wav", talk_back=True)
 
 ## Blurts (spontaneous remarks)
 
-Nova can chime in on its own every **~3 minutes** (`NOVA_BLURT_INTERVAL`, default
-180 seconds), like a workshop buddy thinking out loud. Blurts:
+After **3 minutes with no activity** — no microphone recording, no chat turn,
+and no speech playing — Nova takes a RAM-only webcam snapshot and comments on
+what it sees (`NOVA_BLURT_INTERVAL`, default 180 seconds), like a workshop buddy
+thinking out loud. Blurts:
 
 - Appear in the web chat with a `NOVA · BLURT` tag and are spoken with Piper
   when **VOICE** is on.
@@ -318,16 +320,16 @@ Nova can chime in on its own every **~3 minutes** (`NOVA_BLURT_INTERVAL`, defaul
   `ollama.stream_chat` directly with its own prompt (plus a few of its recent
   blurts so it does not repeat itself), cleans the text, and queues it for the
   browser to poll.
-- **Politely wait their turn:** automatic blurts defer while Nova is streaming a
-  chat reply, while any microphone (PC `waveIn` or browser mic) is recording, or
-  within 15 seconds of recent user activity (retrying in 15s). Explicit manual
-  triggers always generate right away, and the web page holds displaying and
-  speaking any queued blurts until no reply is streaming (`busy`) and no mic is
-  recording (`recording`) so remarks never interrupt you.
-- **Optional camera peek:** set `NOVA_BLURT_CAMERA=1` (or `camera: true` on
-  `POST /api/blurt`) to let Nova take a RAM-only webcam peek before blurting.
-  The photo is never saved to disk, and if no camera is available or the model
-  lacks vision it falls back to a text-only blurt.
+- **Wait for real inactivity:** the countdown restarts whenever the mic is
+  active, a chat reply is streaming, or Nova is speaking; after the blurt
+  finishes the next 3-minute countdown begins. The web page also holds
+  displaying and speaking queued blurts until no reply is streaming (`busy`) and
+  no mic is recording (`recording`) so remarks never interrupt you.
+- **Camera-first by default:** `NOVA_BLURT_CAMERA=1` makes Nova capture a
+  RAM-only webcam snapshot and ask the model to comment on what it sees. The
+  photo is never saved to disk, and if no camera is available or the model lacks
+  vision it falls back to a text-only blurt (`NOVA_BLURT_CAMERA=0` disables the
+  camera peek).
 - Blurts are not added to the server chat `history`, so they never appear as
   user turns or bloat later prompts.
 
@@ -338,7 +340,7 @@ Controls:
 - **Python:** `server.Blurt_start()`, `server.Blurt_stop()`,
   `server.Blurt_now()`, `server.Blurt_configure(enabled=..., camera=..., interval=...)`,
   and `server.Blurt_status()`.
-- **HTTP:** `POST /api/blurt` with `{"enabled": true/false, "interval": 180, "camera": false, "trigger": true}`
+- **HTTP:** `POST /api/blurt` with `{"enabled": true/false, "interval": 180, "camera": true, "trigger": true}`
   and `GET /api/blurts?since=<last_id>` → `{"ok": true, "enabled": ..., "last_id": ..., "blurts": [...]}`.
 - Plug-in module: `blurt` (`BlurtModule`, `name = "blurt"`, enabled by default)
   starts the background `nova-blurt` thread on web server startup and stops it
@@ -408,10 +410,11 @@ and example.
 
 ## Modules
 
-Modules are small plug-in files in `Code/nova/modules/` that are discovered and
-started automatically.
+Modules are small plug-in files in `Code/nova/modules/`. Each module used by
+Nova is imported and started individually in `Code/main.py` (`Module_start` /
+`Module_stop`) instead of auto-starting every file in the folder.
 
-Built-in enabled modules:
+Built-in modules declared in `main.py`:
 
 - `camera.py` — opens the webcam via `nova.camera`, captures in RAM with
   `MODULE.capture_base64()` or to disk with `MODULE.capture(path)` (also
@@ -437,9 +440,10 @@ To create one:
 Copy-Item Code\nova\modules\_template.py Code\nova\modules\my_module.py
 ```
 
-Then edit `name` and `description`, set `enabled = True`, and restart Nova.
-Files starting with `_` are ignored. Every module uses the lifecycle
-`setup(app)`, `start()`, `stop()`, and `status()`, and can call
+Then edit `name` and `description`, set `enabled = True`, import its `MODULE` in
+`Code/main.py`, and start it there with `server.Module_start(my_module)` (and
+stop it with `server.Module_stop(my_module)` on shutdown). Every module uses the
+lifecycle `setup(app)`, `start()`, `stop()`, and `status()`, and can call
 `self.app.get_reply(...)` or `self.app.stream_chat_response(...)` to talk to
 Nova.
 
@@ -460,7 +464,7 @@ Code/
     camera.py              OpenCV webcam capture (RAM-only or saved) and helpers
     blurt.py               spontaneous blurt background loop and queue
     html_server.py         web routes and static file server
-    modules/               auto-discovered plug-ins and templates
+    modules/               explicitly declared plug-ins and templates
   static/                  sci-fi HTML/CSS/JS interface
   examples/                runnable example scripts
   prompts/system_prompt.txt

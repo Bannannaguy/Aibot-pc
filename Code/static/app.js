@@ -247,7 +247,7 @@
     blurtBtn.textContent = `BLURT: ${blurtEnabled ? "ON" : "OFF"}`;
     blurtBtn.classList.toggle("active", blurtEnabled);
     blurtBtn.title = blurtEnabled
-      ? "Nova blurts out random remarks about every 3 minutes. Click to turn off; double-click to blurt now."
+      ? "Nova comments on what the webcam sees after 3 minutes with no mic/chat activity. Click to turn off; double-click to blurt now."
       : "Random blurts are off. Click to turn on; double-click to blurt once now.";
   }
 

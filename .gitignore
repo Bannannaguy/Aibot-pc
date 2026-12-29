@@ -13,3 +13,4 @@ __pycache__/
 *.pyc
 *.pyo
 RELEASE_NOTES.md
+/Code/Human_main.py

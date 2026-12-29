@@ -44,10 +44,9 @@ _state = {
     "interval": config.BLURT_INTERVAL,
     "camera": config.BLURT_CAMERA,
 }
-_next_deadline = 0.0
 _manual_requested = False
 _chat_active = 0
-_last_user_activity = 0.0
+_last_activity = 0.0
 _next_id = 0
 _queue = []  # list of {"id": int, "text": str, "time": float}
 _recent_texts = []  # recent blurt texts so Nova avoids repeating itself
@@ -55,10 +54,18 @@ _last_error = None
 _MAX_QUEUE = 50
 
 
-def _schedule_next():
-    global _next_deadline
+def _reset_idle():
+    """Start a fresh no-activity countdown from now."""
+    global _last_activity
     with _lock:
-        _next_deadline = time.monotonic() + _state["interval"]
+        _last_activity = time.monotonic()
+
+
+def _activity_now():
+    """Return True while a chat, microphone, or spoken reply is active."""
+    with _lock:
+        chat_active = _chat_active > 0
+    return chat_active or stt.is_mic_active() or tts.is_speaking()
 
 
 def _build_text_messages(trigger):
@@ -118,18 +125,18 @@ def _clean_blurt(text):
 
 def note_chat_start():
     """Tell the blurt loop a chat reply is being generated (don't interrupt)."""
-    global _chat_active, _last_user_activity
+    global _chat_active, _last_activity
     with _lock:
         _chat_active += 1
-        _last_user_activity = time.monotonic()
+        _last_activity = time.monotonic()
 
 
 def note_chat_end():
     """Tell the blurt loop a chat reply finished generating."""
-    global _chat_active, _last_user_activity
+    global _chat_active, _last_activity
     with _lock:
         _chat_active = max(0, _chat_active - 1)
-        _last_user_activity = time.monotonic()
+        _last_activity = time.monotonic()
 
 
 def _capture_base64():
@@ -205,14 +212,21 @@ def _do_blurt(manual=False):
 
 
 def _run_loop():
-    _schedule_next()
-    global _manual_requested, _next_deadline
+    _reset_idle()
+    global _manual_requested, _last_activity
     while not _stop_event.is_set():
+        now = time.monotonic()
+        activity = _activity_now()
         with _lock:
+            if activity:
+                _last_activity = now
             if _manual_requested:
                 timeout = 0.0
             elif _state["enabled"]:
-                timeout = max(0.0, _next_deadline - time.monotonic())
+                # Poll at least once per second so mic/speech/chat activity
+                # resets the idle countdown promptly.
+                idle_deadline = _last_activity + _state["interval"]
+                timeout = min(max(0.0, idle_deadline - now), 1.0)
             else:
                 # Sleep until configure()/trigger_now()/stop() wakes us.
                 timeout = 86400.0
@@ -221,29 +235,30 @@ def _run_loop():
         if _stop_event.is_set():
             break
 
+        now = time.monotonic()
+        activity = _activity_now()
         run_blurt = False
         manual = False
         with _lock:
+            if activity:
+                _last_activity = now
             if _manual_requested:
                 # Explicitly requested ("trigger" / Blurt_now): run even if off.
                 _manual_requested = False
                 run_blurt = True
                 manual = True
-            elif _state["enabled"] and time.monotonic() >= _next_deadline:
-                now = time.monotonic()
-                # Don't blurt over an active reply, while any microphone is
-                # recording, or right after the user spoke; try again in 15s.
-                if (
-                    _chat_active > 0
-                    or now - _last_user_activity < 15
-                    or stt.is_mic_active()
-                ):
-                    _next_deadline = now + 15
-                else:
-                    run_blurt = True
+            elif (
+                _state["enabled"]
+                and not activity
+                and now - _last_activity >= _state["interval"]
+            ):
+                run_blurt = True
+                _last_activity = now
         if run_blurt:
             _do_blurt(manual=manual)
-            _schedule_next()
+            with _lock:
+                # Start the next idle countdown after the remark finishes.
+                _last_activity = time.monotonic()
 
 
 def ensure_thread():
@@ -294,7 +309,7 @@ def Blurt_configure(enabled=None, camera=None, interval=None):
             if secs < 5 or secs > 3600:
                 raise ValueError("interval must be between 5 and 3600 seconds")
             _state["interval"] = secs
-    _schedule_next()
+    _reset_idle()
     if _state["enabled"] or enabled is None:
         # Make sure the thread exists whenever blurts could run or be triggered.
         ensure_thread()

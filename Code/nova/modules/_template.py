@@ -1,9 +1,10 @@
 """Template for a new Nova module.
 
 Copy this file to a new name, for example `my_module.py`, then set
-`enabled = True` when you are ready for `main.py` to start it.
+`enabled = True` and declare it in `Code/main.py` with
+`server.Module_start(my_module)`.
 
-Module files in this folder are discovered automatically.
+Modules are started only when declared individually in `main.py`.
 """
 
 from .base import NovaModule
