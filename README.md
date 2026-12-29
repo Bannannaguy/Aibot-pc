@@ -14,15 +14,24 @@ needed.
 
 - **Local chat** with `gemma4:e4b-it-qat`, streamed as it is generated (`think: False`)
 - **Sci-fi web interface** with mood indicator, voice controls, and memory viewer
-- **Automatic memories** in five categories with a rolling 10-entry short-term store
+- **Automatic memories** in five categories with rolling 10-entry short-term
+  and 20-entry general stores, plus fuzzy/synonym-aware recall in chat
 - **Persistent mood** from `-5` (mad) to `+5` (happy) that shapes Nova's tone,
   with fast keyword updates plus background model sentiment classification
-- **Voice input** with Whisper speech-to-text and a MIC button, including
-  Windows MCI recording and silence detection
-- **Voice output** with Piper text-to-speech and a VOICE toggle; mood tags and
-  markdown are cleaned before speech
+- **Voice input** with faster-whisper, native `waveIn` capture with voice-activity
+  detection (auto start/stop on pauses), gain normalization, hallucination
+  filtering, and a browser microphone mode with a live level meter, Cancel/Esc,
+  mic picker, and automatic PC mic fallback
+- **Voice output** with Piper text-to-speech, Win32 `waveOut*` playback, a VOICE
+  toggle, and barge-in (pressing MIC stops Nova mid-sentence and drops queued
+  speech); mood tags and markdown are cleaned before speech
 - **Camera** with a CAM button (live browser preview plus PC webcam capture via
-  OpenCV) and optional photo attachments for vision-capable Ollama models
+  OpenCV) and optional photo attachments for vision-capable Ollama models.
+  Snapshots and attachments stay in RAM (never written to disk); only explicit
+  saves write `capture-*` files, which auto-delete by age and count
+- **Blurts (spontaneous remarks)** every ~3 minutes in chat (and spoken when
+  VOICE is on), with optional webcam peeking, a **BLURT** toggle, and
+  double-click-to-blurt-now
 - **Editable system prompt** stored in a plain text file
 - **Plug-in modules** discovered and started automatically
 - **Arduino-style Python library** in `Code/server.py`
@@ -55,8 +64,10 @@ python -m pip install --upgrade pip
 python -m pip install httpx ollama piper-tts faster-whisper
 ```
 
-Microphone recording uses the built-in Windows MCI API (`winmm.dll`) and audio
-playback uses `winsound`, so no extra audio packages are needed.
+Microphone recording uses the built-in Win32 `waveIn*` API and playback uses
+`waveOut*` (both in `winmm.dll` via `ctypes`), so no extra Python audio packages
+are needed. In the browser on `localhost`/`127.0.0.1` (or HTTPS), voice input
+uses the browser's own microphone with automatic fallback to the PC microphone.
 
 For PC-side camera capture (`server.Camera_capture()` and the **PC SNAP**
 button), install OpenCV:
@@ -84,6 +95,12 @@ For the terminal chat loop instead of the web interface:
 ```powershell
 .\.venv\Scripts\python.exe Code\main.py --chat
 ```
+
+In `--chat` mode, type a message and press Enter to chat (replies are spoken
+aloud), or type `v` (also `mic` or `voice`) to speak into the PC microphone —
+recording starts on your voice and stops after a short pause. Pressing plain
+Enter, silence, or a mic error just returns to the prompt instead of exiting;
+type `quit` / `exit` / `q` or press Ctrl+C to quit.
 
 `Code/server.py` also starts the web interface when run directly:
 
@@ -122,7 +139,21 @@ Set environment variables in PowerShell before starting Nova:
 | `NOVA_WHISPER_MODEL` | `base` | faster-whisper model size/name |
 | `NOVA_WHISPER_DEVICE` | `cpu` | Whisper device |
 | `NOVA_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
+| `NOVA_WHISPER_LANGUAGE` | `en` | Language hint for Whisper; set to `auto` (or empty) for auto-detect |
+| `NOVA_WHISPER_PROMPT` | *(empty)* | Optional `initial_prompt` context hint for Whisper (off by default to avoid prompt hallucinations on quiet audio) |
+| `NOVA_MIC_DEVICE` | *(default)* | Server-side microphone index or name substring (`None`/empty = Windows default input) |
+| `NOVA_MIC_MAX_SECONDS` | `20` | Maximum voice-activated recording length (seconds) |
+| `NOVA_MIC_SILENCE_SECONDS` | `1.2` | Silence duration after speech that ends a voice-activated recording (seconds) |
+| `NOVA_MIC_START_TIMEOUT` | `8` | Max wait for speech to begin before returning empty (seconds) |
 | `NOVA_CAMERA_INDEX` | `0` | Webcam device index used by OpenCV (`Camera_start()` / `Camera_capture()`) |
+| `NOVA_CAPTURE_MAX_AGE` | `3600` | Auto-delete saved `capture-*` photos older than this many seconds (`0` disables age cleanup) |
+| `NOVA_CAPTURE_KEEP` | `20` | Keep at most this many saved `capture-*` photos in `Code/captures/` (newest kept) |
+| `NOVA_BLURT_ENABLED` | `1` | Start with spontaneous blurts enabled (`0`/`false` to disable) |
+| `NOVA_BLURT_INTERVAL` | `180` | Seconds between automatic blurts (~3 minutes; range 5–3600) |
+| `NOVA_BLURT_CAMERA` | `0` | `1` lets Nova peek through the webcam (RAM only) before blurting, falling back to text if unavailable |
+| `NOVA_MAX_SHORT_TERM_MEMORIES` | `10` | Rolling cap on `short_term` memories (oldest dropped) |
+| `NOVA_MAX_GENERAL_MEMORIES` | `20` | Rolling cap on `general` memories (oldest dropped) |
+| `NOVA_MAX_INJECTED_MEMORIES` | `6` | Max memories included with one chat turn |
 
 Legacy `AIBOT_MODEL`, `AIBOT_HOST`, and `AIBOT_PORT` variables are still
 accepted. Example:
@@ -145,14 +176,33 @@ Remove-Item Env:NOVA_HOST
   auto-classification or a category override), or delete entries.
 - **SYSTEM PROMPT** edits `Code/prompts/system_prompt.txt`; saving starts a new
   session.
-- **MIC** records from the microphone, transcribes with Whisper, and sends the
-  text.
-- **CAM** opens the camera window. **SNAPSHOT** captures a photo (from the
-  browser preview, or automatically from the PC webcam if browser camera
-  access is unavailable), and **PC SNAP** always captures from the PC webcam
-  via OpenCV. Click **USE PHOTO** to attach it to your next message, then
-  **TRANSMIT**. Leave the text box empty to ask Nova to describe the photo.
-- **VOICE: ON/OFF** turns spoken replies on or off.
+- **MIC** records from a microphone, transcribes with Whisper, and sends the
+  text automatically. A mic status bar appears with a live input level meter
+  and source picker (`MIC: AUTO`, `MIC: BROWSER`, `MIC: PC DEFAULT`, or a
+  specific PC device).
+  - On `localhost`/`127.0.0.1` or HTTPS, the browser microphone is used by
+    default: click **MIC** to start, then click **STOP** (or just pause
+    speaking) to send. **Cancel** or **Esc** aborts without sending.
+  - Pressing **MIC** barges in on Nova's voice: current speech is cut off
+    immediately and queued lines are dropped. While any mic is recording, Nova
+    never speaks over it (`/api/voice/speak` returns `skipped: true`).
+  - If browser mic capture is unavailable (e.g. plain HTTP on a LAN IP, mic
+    permission denied, or browser audio clock stalled), it automatically falls
+    back to the PC's `waveIn` microphone (`POST /api/voice/listen`), which stops
+    and sends automatically after a 1.2s pause (up to 20s). With PC mic mode,
+    clicking **STOP** (second MIC click), **Cancel**, or **Esc** cancels the PC
+    recording without sending anything.
+- **CAM** opens the camera window. **SNAPSHOT** captures a photo in memory (from
+  the browser preview, or automatically from the PC webcam if browser camera
+  access is unavailable), and **PC SNAP** captures from the PC webcam via
+  OpenCV. Neither writes a file to disk. Click **USE PHOTO** to attach it to
+  your next message, then **TRANSMIT**. Leave the text box empty to ask Nova to
+  describe the photo.
+- **BLURT: ON/OFF** toggles spontaneous blurts. **Double-click** it to make Nova
+  blurt once right away (even while blurts are toggled off).
+- **VOICE: ON/OFF** turns spoken replies on or off (turning it off also stops
+  any speech in progress). On page load, the button shows a warning highlight
+  and tooltip when Windows reports the default speakers muted or at 0 volume.
 - **MOOD** shows the current mood score and label.
 
 ## Memories
@@ -170,10 +220,20 @@ accepted when the text has matching keyword evidence; otherwise the memory
 falls back to `general`. This keeps ambiguous entries out of `personal`. Legacy
 `[REMEMBER: ...]` tags are also supported.
 
-Short-term memory keeps a rolling maximum of **10** entries; adding an 11th
-removes the oldest. Before each chat request, up to 6 memories whose keywords
-overlap the current or recent messages are injected into the prompt with their
-category.
+`short_term` memory keeps a rolling maximum of **10** entries and `general`
+keeps **20** (`NOVA_MAX_GENERAL_MEMORIES`); adding one beyond the cap drops the
+oldest of that category.
+
+Recall in chat (`relevant_memories`) uses stemming, synonym groups, and fuzzy
+word matching, so small typos or related words still find a memory. Explicit
+recall questions ("what do you remember about...", "do you remember...") search
+the full memory store and fill remaining slots with recent memories. Normal
+chat injects up to `NOVA_MAX_INJECTED_MEMORIES` (default 6) keyword/synonym
+matches, topping up with a few recent general memories when matches are sparse.
+Noise such as bare greetings ("hi", "hello") or reactions ("exactly") is kept
+out of prompt recall even if an old entry exists on disk, and `[REMEMBER: ...]`
+tags with non-fact text are rejected. `server.find_memories(query)` performs a
+strict search without recent-memory filler.
 
 ## Mood
 
@@ -190,31 +250,106 @@ new session keeps the mood. You can also set or nudge it manually with
 
 ## Voice
 
-- **Speech-to-text** uses faster-whisper. Microphone recordings use the built-in
-  Windows MCI API at 16 kHz mono 16-bit PCM into
-  `Code/recordings/recording.wav`; non-WAV files are converted with `ffmpeg` if
-  installed. The first run downloads the Whisper model. Recordings that capture
-  only silence (peak sample below `0.001`) raise a clear error instead of being
-  sent to Whisper.
+- **Speech-to-text** uses faster-whisper. PC microphone capture uses the native
+  Windows `waveIn*` API (`winmm.dll`) at 16 kHz mono 16-bit PCM (with automatic
+  format fallbacks if a driver rejects 16 kHz mono, resampling to 16 kHz and
+  picking the loudest channel on mic arrays). It removes DC offset and boosts
+  quiet speech RMS before encoding.
+  - `server.Whisper_listen()` uses **voice-activity detection** by default: it
+    keeps ~350 ms pre-roll, triggers on speech, stops after
+    `NOVA_MIC_SILENCE_SECONDS` (1.2s) of silence, caps recordings at
+    `NOVA_MIC_MAX_SECONDS` (20s), and raises a clear "No speech detected" error
+    (HTTP 503 from `/api/voice/listen`) if speech never starts within
+    `NOVA_MIC_START_TIMEOUT` (8s). `server.Whisper_record(seconds=5)` still
+    records a fixed 5s clip (`vad=False`) into `Code/recordings/recording.wav`.
+  - Dead or silent mics are caught before Whisper runs (peak below `0.0004`
+    raises an actionable Windows Sound settings error). Only one server
+    recording can run at a time (overlapping requests get HTTP 409), and
+    `server.Whisper_cancel_recording()` cancels cleanly without writing a file.
+  - Whisper decoding uses Silero `vad_filter=True` (retrying without VAD if it
+    errors), `language="en"` by default (`NOVA_WHISPER_LANGUAGE`), and
+    `condition_on_previous_text=False`, plus per-segment `no_speech_prob` /
+    `avg_logprob` checks and junk/loop/typical-hallucination filtering
+    ("thanks for watching", repeated single-word loops, etc.). Non-WAV files are
+    converted with `ffmpeg` if installed. The first run downloads the model.
+  - Browser mic recordings are captured as PCM, resampled to 16 kHz 16-bit WAV,
+    and uploaded to `POST /api/voice/transcribe`; the temporary server file is
+    always deleted immediately after transcription. The capture graph runs on
+    a no-output sink (`sinkId: {type: "none"}`) so Web Audio never freezes when
+    Windows speakers are unplugged/stalled, with a 2.5s watchdog that falls back
+    to the PC mic if audio callbacks stall.
 - **Text-to-speech** uses Piper with the configured voice file and plays WAV
-  audio through the built-in Windows `winsound` player. Mood tags and markdown
-  characters are stripped before synthesis, and Piper writes the WAV header at
-  its real sample rate (for example 22050 Hz mono 16-bit).
+  audio via Win32 `waveOut*` (`waveOutOpen`/`waveOutWrite`/`waveOutReset`).
+  Speech is serialized with a lock so utterances never overlap, mood tags and
+  markdown are stripped before synthesis, and Piper writes the WAV header at its
+  real sample rate. `server.Piper_stop_speaking()` (and `/api/voice/stop` or
+  pressing MIC) resets playback in ~15 ms and cancels any queued utterances.
+  Playback also has a bounded wait (clip duration + 6s grace) so a stalled or
+  disconnected Windows speaker endpoint can never hang a reply forever.
 
-From the web interface, use **MIC** and **VOICE: ON/OFF**. From Python:
+From the web interface, use **MIC**, **VOICE: ON/OFF**, and the mic source
+dropdown. From Python:
 
 ```python
+import sys
+sys.path.insert(0, "Code")
+import server
+
 server.Ollama_start()
-server.Whisper_record(seconds=5)
-heard, reply = server.listen_and_reply("question.wav")
+print(server.Whisper_list_microphones())     # [{index, name, channels}, ...]
+server.Whisper_set_mic_device(None)          # None = Windows default; or index/name
+text = server.Whisper_listen()               # speak; stops on pause (VAD)
+reply = server.Ollama_chat(text)
 server.Piper_speak(reply)
+server.Piper_stop_speaking()                 # cut off speech + drop queued lines
+
+path = server.Whisper_record(seconds=5)      # fixed 5s recording -> WAV Path
+heard, reply = server.listen_and_reply("question.wav", talk_back=True)
 ```
+
+## Blurts (spontaneous remarks)
+
+Nova can chime in on its own every **~3 minutes** (`NOVA_BLURT_INTERVAL`, default
+180 seconds), like a workshop buddy thinking out loud. Blurts:
+
+- Appear in the web chat with a `NOVA · BLURT` tag and are spoken with Piper
+  when **VOICE** is on.
+- **Never touch chat history, mood, or memories.** The blurt worker calls
+  `ollama.stream_chat` directly with its own prompt (plus a few of its recent
+  blurts so it does not repeat itself), cleans the text, and queues it for the
+  browser to poll.
+- **Politely wait their turn:** automatic blurts defer while Nova is streaming a
+  chat reply, while any microphone (PC `waveIn` or browser mic) is recording, or
+  within 15 seconds of recent user activity (retrying in 15s). Explicit manual
+  triggers always generate right away, and the web page holds displaying and
+  speaking any queued blurts until no reply is streaming (`busy`) and no mic is
+  recording (`recording`) so remarks never interrupt you.
+- **Optional camera peek:** set `NOVA_BLURT_CAMERA=1` (or `camera: true` on
+  `POST /api/blurt`) to let Nova take a RAM-only webcam peek before blurting.
+  The photo is never saved to disk, and if no camera is available or the model
+  lacks vision it falls back to a text-only blurt.
+- Blurts are not added to the server chat `history`, so they never appear as
+  user turns or bloat later prompts.
+
+Controls:
+
+- **UI:** click **BLURT: ON/OFF** to toggle; **double-click** it to trigger one
+  blurt right now.
+- **Python:** `server.Blurt_start()`, `server.Blurt_stop()`,
+  `server.Blurt_now()`, `server.Blurt_configure(enabled=..., camera=..., interval=...)`,
+  and `server.Blurt_status()`.
+- **HTTP:** `POST /api/blurt` with `{"enabled": true/false, "interval": 180, "camera": false, "trigger": true}`
+  and `GET /api/blurts?since=<last_id>` → `{"ok": true, "enabled": ..., "last_id": ..., "blurts": [...]}`.
+- Plug-in module: `blurt` (`BlurtModule`, `name = "blurt"`, enabled by default)
+  starts the background `nova-blurt` thread on web server startup and stops it
+  on shutdown.
 
 ## Camera
 
 Nova captures webcam photos with OpenCV (`Code/nova/camera.py`), wrapped in the
 Arduino-style functions in `Code/server.py` and auto-started as the `camera`
-plug-in module:
+plug-in module. Captures stay in **RAM** by default — chat attachments, browser
+**SNAPSHOT**, **PC SNAP**, and blurt camera peeks write **zero files to disk**:
 
 ```python
 import sys
@@ -222,27 +357,29 @@ sys.path.insert(0, "Code")
 import server
 
 server.Camera_start()                       # open the webcam now
-path = server.Camera_capture()              # returns Path in Code/captures/
+b64 = server.Camera_capture_base64()        # base64 JPEG in RAM, no file written
+reply = server.Ollama_chat("What do you see in this photo?", images=[b64])
+print(reply)
+server.Piper_speak(reply)
+
+path = server.Camera_capture()              # explicit save -> Path in Code/captures/
 print("Saved photo to", path)
 server.Camera_stop()                        # release the webcam for other apps
 ```
 
-Pass base64 JPEG/PNG strings in `images` when using Nova's chat helpers:
-
-```python
-import base64, server
-
-path = server.Camera_capture()
-b64 = base64.b64encode(path.read_bytes()).decode("ascii")
-reply = server.Ollama_chat("What do you see in this photo?", images=[b64])
-server.Piper_speak(reply)
-```
+`server.Camera_capture(output_path=None, index=None)` is the explicit *save to
+disk* helper (and `POST /api/camera/save` saves a supplied base64 image). Files
+named `capture-*` (`.jpg`/`.jpeg`/`.png`) in `Code/captures/` are automatically
+deleted when they get older than `NOVA_CAPTURE_MAX_AGE` (default `3600` seconds =
+1 hour) or exceed `NOVA_CAPTURE_KEEP` (default `20`, oldest deleted first).
+Cleanup runs on capture/save, startup, and via `server.Camera_cleanup()`, and
+**never touches custom-named files** you saved there yourself. `Code/captures/`
+is ignored by git.
 
 `NOVA_MODEL` must support vision/image input to describe photos. Sending an
 image to a text-only model returns a clear error suggesting a vision-capable
-`NOVA_MODEL`. Photos are saved in `Code/captures/` (ignored by git), and
-conversation history stays text-only so large base64 strings are not re-sent on
-later turns.
+`NOVA_MODEL`. Conversation history stays text-only so large base64 strings are
+not re-sent on later turns.
 
 ## Using Nova as a library
 
@@ -274,12 +411,17 @@ and example.
 Modules are small plug-in files in `Code/nova/modules/` that are discovered and
 started automatically.
 
-Built-in enabled module:
+Built-in enabled modules:
 
-- `camera.py` — opens the webcam via `nova.camera`, captures photos with
-  `MODULE.capture()` (or `MODULE.capture_frame(path)`), and releases the
-  camera on shutdown. If no camera or OpenCV is available at startup, Nova
-  still runs and reports the reason in the module status.
+- `camera.py` — opens the webcam via `nova.camera`, captures in RAM with
+  `MODULE.capture_base64()` or to disk with `MODULE.capture(path)` (also
+  `MODULE.capture_frame(path)`), and releases the camera on shutdown. If no
+  camera or OpenCV is available at startup, Nova still runs and reports the
+  reason in the module status.
+- `blurt.py` — starts Nova's spontaneous blurt thread via `nova.blurt` and
+  stops it on shutdown. `MODULE.blurt_now()` triggers an immediate blurt; its
+  `status()` includes `enabled`, `interval`, `camera`, `last_id`, and
+  `last_error`.
 
 Starter templates are also included:
 
@@ -313,9 +455,10 @@ Code/
     ollama.py              Ollama chat, streaming, keep-alive, and shutdown
     memory.py              categorized memory storage and search
     mood.py                persistent mood and sentiment updates
-    tts.py                 Piper text-to-speech + winsound playback
-    stt.py                 Whisper speech-to-text + Windows MCI recording
-    camera.py              OpenCV webcam capture and image helpers
+    tts.py                 Piper text-to-speech + waveOut playback & barge-in
+    stt.py                 Whisper speech-to-text + waveIn VAD recording
+    camera.py              OpenCV webcam capture (RAM-only or saved) and helpers
+    blurt.py               spontaneous blurt background loop and queue
     html_server.py         web routes and static file server
     modules/               auto-discovered plug-ins and templates
   static/                  sci-fi HTML/CSS/JS interface
@@ -342,12 +485,18 @@ voices/                    local Piper voice models (ignored by git)
 | `POST` | `/api/prompt` | Save a new system prompt (`{"system_prompt": "..."}`) |
 | `POST` | `/api/memories` | Add a memory (`{"text": "...", "category": "..."}`) |
 | `POST` | `/api/memories/delete` | Delete a memory (`{"text": "..."}`) |
-| `POST` | `/api/voice/listen` | Record and transcribe with Whisper |
-| `POST` | `/api/voice/speak` | Speak text aloud with Piper |
-| `GET` | `/api/camera/status` | Camera status (`opencv_installed`, `opened`, `index`) |
-| `POST` | `/api/camera/capture` | Capture a photo with the PC webcam (OpenCV) → `{"ok": true, "filename": ..., "url": "/captures/..."}` |
-| `POST` | `/api/camera/save` | Save a base64 snapshot (`{"image": "<base64 or data URL>"}`) → same result shape |
-| `GET` | `/captures/<filename>` | View a saved photo from `Code/captures/` |
+| `POST` | `/api/voice/listen` | Record PC mic + transcribe with Whisper. Body options: `seconds` (1–30, used when `vad:false`), `vad` (default `true`), `device`, `max_seconds` (2–60), `silence_seconds`, `start_timeout`. Returns `{"ok": true, "text": "...", "empty": bool}` (plus `"cancelled": true` if cancelled), `409` if mic already recording, `503` on mic failure |
+| `POST` | `/api/voice/transcribe` | Transcribe a browser-recorded WAV: `{"audio": "<base64 or data URL>", "language": optional}` (RIFF/WAVE required, max 24 MB base64) → `{"ok": true, "text": "...", "empty": bool}`; `400` on invalid data, `413` if too large, `503` on recognition failure. Temp file always deleted |
+| `POST` | `/api/voice/stop` | Stop Nova speech immediately and cancel queued utterances → `{"ok": true}` |
+| `GET` | `/api/voice/mic` | Mic devices, `recording`, `mic_active`, `browser_mic_active`, `speaking_tts`, `configured_device`, `whisper_model`, `language`, and `audio` (`render`/`capture` Windows volume & mute info) |
+| `POST` | `/api/voice/mic` | Configure mic state: `{"device": index-or-name-or-null}` (`400` if not found), `{"recording": true/false}` (reports browser mic activity; `true` also stops TTS immediately), `{"cancel": true}` (cancels server recording and browser mic state) → `{"ok": true, ...mic status}` |
+| `POST` | `/api/voice/speak` | Speak text aloud with Piper. Skipped (`{"ok": true, "skipped": true, "reason": "mic active"}`) while a mic is recording unless `{"force": true}` |
+| `GET` | `/api/camera/status` | Camera status (`opencv_installed`, `opened`, `available`, `index`) |
+| `POST` | `/api/camera/capture` | Capture with PC webcam (OpenCV). Default is RAM-only: returns `{"ok": true, "saved": false, "image": "<base64>", "data_url": ..., "mime": "image/jpeg"}`, zero files written. Pass `{"save": true, "index": 0}` to save a `capture-*` file (`filename`, `url`, `path` returned) |
+| `POST` | `/api/camera/save` | Explicitly save a base64 snapshot to disk (`{"image": "<base64 or data URL>"}`, max 15 MB) → `{"ok": true, "filename": ..., "url": "/captures/...", ...}` (auto-cleaned under `capture-*` rules) |
+| `GET` | `/captures/<filename>` | View a saved `capture-*` photo from `Code/captures/` |
+| `POST` | `/api/blurt` | Configure blurts (`enabled`, `camera`, `interval` in 5–3600s) or trigger one (`{"trigger": true}`) → `{"ok": true, "enabled": ..., "interval": ..., "camera": ..., "last_id": ...}` |
+| `GET` | `/api/blurts?since=<id>` | Poll blurts with `id > since` (used by the web UI every 5s) → `{"ok": true, ...status, "blurts": [{"id", "text", "time", "manual"}]}` |
 
 ## Examples
 
@@ -367,12 +516,35 @@ Runnable scripts live in `Code/examples/`:
 - **Piper voice file not found** — put the `.onnx` file (and its `.onnx.json`)
   at `voices/glados/glados_piper_medium.onnx`, or set `NOVA_VOICE` to the full
   path of your voice file.
-- **Microphone not working / "captured only silence"** — in Windows Settings
-  allow microphone access for desktop apps, choose the correct default input
-  device under **Sound → Input**, unmute/raise its level, check hardware mute
-  switches, and test in Windows Voice Recorder. MCI can record from the device
-  while the signal is still silent (as happened on the development PC's AMD
-  Microphone Array); try another microphone if needed.
+- **Nova speaks but you hear nothing / VOICE button shows a warning** — check
+  Windows **Settings → System → Sound → Output**: select an active speaker or
+  headphone device and raise its volume above 0 / unmute. On the development
+  PC, `Speaker (Realtek(R) Audio)` was muted at volume `0.0` with no active
+  speaker endpoints, so Windows audio buffers never played. Nova warns in the
+  terminal if `waveOut` cannot open an output device or times out without
+  consuming audio, and the VOICE button shows a tooltip warning when Windows
+  reports mute/0 volume. Python-side TTS is unaffected by browser speaker
+  state; browser `speechSynthesis` is not used (Piper is server-side).
+- **Microphone not working / "near-silent audio" / "No speech detected"** — in
+  Windows Settings allow microphone access for desktop apps, choose the correct
+  default input device under **Sound → Input**, unmute/raise its level, check
+  hardware mute switches, and test in Windows Voice Recorder. Use the mic source
+  dropdown next to MIC in the UI (or `server.Whisper_set_mic_device(index_or_name)`) to pick
+  a specific input device; `GET /api/voice/mic` shows `devices` and live Windows
+  input volume/mute (`audio.capture`) plus `mic_active`. On the development PC
+  the built-in `Microphone Array (AMD Audio Device)` only produces `-1/0/+1`
+  dither (~3e-5 peak) even at 82% unmuted volume — a driver/noise-gate or silent
+  room issue, not a code failure. In a browser, check the live meter bar: if the
+  bar moves, sound is reaching the browser.
+- **Whisper mishears short phrases or outputs junk on silence** — Whisper
+  defaults to English (`NOVA_WHISPER_LANGUAGE=en`); set it to another ISO code
+  or `auto` if you speak a different language. Leave `NOVA_WHISPER_PROMPT`
+  empty unless you need domain words (prompt text can be echoed on near-silence).
+  Silence and low-confidence segments are already filtered out: a browser mic
+  clip with no recognizable speech returns `{"empty": true}` and is not sent to
+  chat, while a PC mic recording that is digital near-silence (peak `< 0.0004`)
+  or hears no speech within 8s fails early with a `503` explaining how to adjust
+  Windows Sound settings (and never sends anything to `/api/chat`).
 - **Camera capture fails / "Could not open camera"** — install `opencv-python`
   (`python -m pip install opencv-python`), close other apps using the webcam
   (Teams, Zoom, Camera app), allow desktop app camera access in Windows
@@ -380,11 +552,14 @@ Runnable scripts live in `Code/examples/`:
   `$env:NOVA_CAMERA_INDEX="1"`. Over plain HTTP on a LAN address, browsers block
   `getUserMedia`, so use **PC SNAP** or open `http://127.0.0.1:8765` locally.
 - **Nova cannot describe an attached photo** — check that `NOVA_MODEL` supports
-  vision input. Photos are still saved to `Code/captures/` even when the chat
-  model is text-only.
+  vision input. Photos attached in chat are RAM-only and are not saved to disk
+  either way. Only explicit saves (`Camera_capture()` or `POST /api/camera/save`)
+  write `capture-*` files to `Code/captures/`, and those auto-delete.
 - **Piper sounds glitchy or reads symbols** — mood tags and markdown are already
   stripped before synthesis. Confirm the `.onnx` voice has its matching
-  `.onnx.json` next to it and test with `server.Piper_save(..., play=False)`.
+  `.onnx.json` next to it and test saving without playback via
+  `server.Piper_save("Testing one two three", "test.wav")` (or
+  `server.Piper_speak("Testing one two three", "test.wav", play=False)`).
 - **Mood does not change** — subtle sentiment is classified in the background;
   make sure Ollama is running and `qwen3.5:0.8b` is pulled. Neutral messages and
   questions intentionally leave mood unchanged. Nova may mention its mood

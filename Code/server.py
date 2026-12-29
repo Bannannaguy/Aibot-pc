@@ -2,7 +2,8 @@ r"""Nova server: one easy place to find all the main functions.
 
 This file is like an Arduino library's main header: you import `server` and
 call simple functions to talk to Ollama, use memories, use mood, take photos
-(Camera), and use speech-to-text (Whisper) or text-to-speech (Piper).
+(Camera, in RAM by default), use spontaneous remarks (Blurt), and use
+speech-to-text (Whisper) or text-to-speech (Piper).
 
 Run the web server (Windows PowerShell):
     .\.venv\Scripts\python.exe Code\server.py
@@ -15,9 +16,12 @@ Or use it from another Python file (Arduino-style function names):
     server.Ollama_start()
     reply = server.Ollama_chat("Hello Nova")
     server.Piper_speak(reply)
+    server.Piper_stop_speaking()                     # cut off speech anytime
 
-    path = server.Whisper_record(seconds=5)       # record from microphone
+    path = server.Whisper_record(seconds=5)       # fixed 5s mic recording -> WAV
     text = server.Whisper_transcribe(path)        # speech to text
+    heard = server.Whisper_listen()              # voice-activated mic -> text
+    photo_b64 = server.Camera_capture_base64()   # webcam photo in RAM (no file)
 
 The short names (chat, speak, listen) also still work.
 """
@@ -162,9 +166,13 @@ def forget(text):
 
 
 def find_memories(query, limit=6):
-    """Return saved memories that share keywords with `query`."""
+    """Search saved memories matching `query` (fuzzy word and synonym aware).
+
+    Unlike chat recall, this only returns memories that actually match `query`
+    and does not pad with unrelated recent memories.
+    """
     initialize()
-    return memory.relevant_memories(query, limit=limit)
+    return memory.relevant_memories(query, limit=limit, include_recent=False)
 
 
 # ---- Mood ------------------------------------------------------------------
@@ -256,12 +264,13 @@ def listen(audio_path=None, seconds=5):
     """Turn speech into text.
 
     If audio_path is given, transcribe that audio file.
-    If audio_path is None, record `seconds` seconds from the microphone and
-    transcribe the recording.
+    If audio_path is None, record from the microphone with voice-activity
+    detection (starts on speech, stops after a pause, up to ~20s) and
+    transcribe the recording. The temporary WAV is deleted afterwards.
 
     Example:
         text = server.listen("voice_note.wav")
-        text = server.listen()             # record 5 seconds from the mic
+        text = server.listen()             # voice-activated mic capture
     """
     return stt.listen(audio_path=audio_path, seconds=seconds)
 
@@ -271,9 +280,9 @@ def transcribe(audio_path):
     return stt.transcribe(audio_path)
 
 
-def record_audio(output_path, seconds=5):
-    """Record from the microphone to a WAV file using the Windows MCI API."""
-    return stt.record_audio(output_path, seconds=seconds)
+def record_audio(output_path, seconds=5, device=None, vad=False):
+    """Record from the microphone to a 16 kHz WAV file (Windows waveIn)."""
+    return stt.record_audio(output_path, seconds=seconds, device=device, vad=vad)
 
 
 def listen_and_reply(audio_path=None, seconds=5, talk_back=True):
@@ -355,7 +364,15 @@ def Whisper_transcribe(audio_path, language=None):
     return stt.Whisper_transcribe(audio_path, language=language)
 
 
-def Whisper_listen(audio_path=None, seconds=5, device=None, vad=True, max_seconds=None):
+def Whisper_listen(
+    audio_path=None,
+    seconds=5,
+    device=None,
+    vad=True,
+    max_seconds=None,
+    silence_seconds=None,
+    start_timeout=None,
+):
     """Record from the mic (or transcribe a file) and return recognized text.
 
     With vad=True (default), recording starts on your voice and stops
@@ -368,6 +385,8 @@ def Whisper_listen(audio_path=None, seconds=5, device=None, vad=True, max_second
         device=device,
         vad=vad,
         max_seconds=max_seconds,
+        silence_seconds=silence_seconds,
+        start_timeout=start_timeout,
     )
 
 
@@ -379,6 +398,16 @@ def Whisper_list_microphones():
 def Whisper_mic_status():
     """Return microphone devices, busy state, and Whisper settings."""
     return stt.Whisper_mic_status()
+
+
+def Whisper_set_mic_device(device=None):
+    """Set the PC microphone used by server recordings (index, name, or None)."""
+    return stt.Whisper_set_mic_device(device)
+
+
+def Whisper_cancel_recording():
+    """Cancel a server-side microphone recording currently in progress."""
+    return stt.Whisper_cancel_recording()
 
 
 def Piper_start():
@@ -480,6 +509,8 @@ whisper_transcribe = Whisper_transcribe
 whisper_listen = Whisper_listen
 whisper_list_microphones = Whisper_list_microphones
 whisper_mic_status = Whisper_mic_status
+whisper_set_mic_device = Whisper_set_mic_device
+whisper_cancel_recording = Whisper_cancel_recording
 piper_start = Piper_start
 piper_speak = Piper_speak
 piper_save = Piper_save

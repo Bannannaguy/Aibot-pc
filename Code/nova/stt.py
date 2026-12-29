@@ -45,6 +45,11 @@ _model = None  # filled in by load_model(), kept loaded for faster recognition
 _transcribe_lock = threading.Lock()
 # Only one microphone recording session at a time.
 _record_lock = threading.Lock()
+_cancel_event = threading.Event()
+# Browser microphone state (reported by the web UI). Expires automatically so
+# a closed or crashed tab can never block blurts or Nova's speech forever.
+_browser_mic_lock = threading.Lock()
+_browser_mic_until = 0.0
 
 
 def load_model():
@@ -207,10 +212,112 @@ def list_microphones():
                     "index": index,
                     "name": caps.szPname,
                     "channels": int(caps.wChannels),
-                    "is_default": bool(caps.szPname and caps.szPname == default_name),
+                    # WAVE_MAPPER reports as "Microsoft Sound Mapper" rather
+                    # than the physical device name; when only one input
+                    # exists it is also the mapper's device.
+                    "is_default": bool(
+                        (caps.szPname and caps.szPname == default_name)
+                        or (index == 0 and count == 1)
+                    ),
                 }
             )
     return devices
+
+
+def _audio_endpoint_levels():
+    """Read-only check of Windows default capture & speaker volume/mute.
+
+    Returns {"capture": {...}, "render": {...}} (missing keys on failure).
+    Never changes volume or mute settings.
+    """
+    if os.name != "nt":
+        return {}
+    import uuid
+
+    try:
+        ole32 = ctypes.OleDLL("ole32")
+        hr_init = ole32.CoInitializeEx(None, 2)
+        initialized = hr_init in (0, 1)
+
+        def _guid_bytes(text):
+            return uuid.UUID(text).bytes_le
+
+        def _method(obj_ptr, index, restype, *argtypes):
+            vtable = ctypes.cast(
+                obj_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
+            ).contents
+            return ctypes.CFUNCTYPE(restype, *argtypes)(vtable[index])
+
+        try:
+            clsid = (ctypes.c_ubyte * 16).from_buffer_copy(
+                _guid_bytes("BCDE0395-E52F-467C-8E3D-C4579291692E")
+            )
+            iid_enum = (ctypes.c_ubyte * 16).from_buffer_copy(
+                _guid_bytes("A95664D2-9614-4F35-A746-DE8DB63617E6")
+            )
+            iid_vol = (ctypes.c_ubyte * 16).from_buffer_copy(
+                _guid_bytes("5CDF2C82-841E-4546-9722-0CF74078229A")
+            )
+            p_enum = ctypes.c_void_p()
+            hr = ole32.CoCreateInstance(
+                ctypes.byref(clsid), None, 23, ctypes.byref(iid_enum), ctypes.byref(p_enum)
+            )
+            if hr != 0 or not p_enum.value:
+                return {}
+
+            out = {}
+            get_default = _method(
+                p_enum.value, 4, ctypes.HRESULT,
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_uint,
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            for key, flow in (("render", 0), ("capture", 1)):
+                p_dev = ctypes.c_void_p()
+                if get_default(p_enum.value, flow, 0, ctypes.byref(p_dev)) != 0:
+                    continue
+                try:
+                    activate = _method(
+                        p_dev.value, 3, ctypes.HRESULT,
+                        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+                        ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+                    )
+                    p_vol = ctypes.c_void_p()
+                    if activate(
+                        p_dev.value,
+                        ctypes.c_void_p(ctypes.addressof(iid_vol)),
+                        1, None, ctypes.byref(p_vol),
+                    ) != 0 or not p_vol.value:
+                        continue
+                    try:
+                        get_scalar = _method(
+                            p_vol.value, 9, ctypes.HRESULT,
+                            ctypes.c_void_p, ctypes.POINTER(ctypes.c_float),
+                        )
+                        get_mute = _method(
+                            p_vol.value, 15, ctypes.HRESULT,
+                            ctypes.c_void_p, ctypes.POINTER(ctypes.c_int),
+                        )
+                        vol = ctypes.c_float(0.0)
+                        mute = ctypes.c_int(0)
+                        vol_ok = get_scalar(p_vol.value, ctypes.byref(vol)) == 0
+                        mute_ok = get_mute(p_vol.value, ctypes.byref(mute)) == 0
+                        if vol_ok or mute_ok:
+                            out[key] = {
+                                "volume": round(vol.value, 3) if vol_ok else None,
+                                "muted": bool(mute.value) if mute_ok else False,
+                            }
+                    finally:
+                        _method(p_vol.value, 2, ctypes.c_ulong, ctypes.c_void_p)(p_vol.value)
+                finally:
+                    _method(p_dev.value, 2, ctypes.c_ulong, ctypes.c_void_p)(p_dev.value)
+            return out
+        finally:
+            if p_enum.value:
+                _method(p_enum.value, 2, ctypes.c_ulong, ctypes.c_void_p)(p_enum.value)
+            if initialized:
+                ole32.CoUninitialize()
+    except Exception:
+        return {}
 
 
 def _resolve_device_id(device):
@@ -488,6 +595,8 @@ def _capture_wavein(
 
         def process_block(audio_block):
             nonlocal noise_rms, speech_blocks, speech_started, last_speech_at
+            if _cancel_event.is_set():
+                return False
             rms = float(np.sqrt(np.mean(audio_block * audio_block))) if len(audio_block) else 0.0
             if noise_rms is None:
                 noise_rms = rms
@@ -620,6 +729,7 @@ def record_audio(
             "Wait a few seconds and try again."
         )
     try:
+        _cancel_event.clear()
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         samples, label = _capture_wavein(
@@ -630,6 +740,8 @@ def record_audio(
             max_seconds=max_seconds,
             start_timeout=start_timeout,
         )
+        if _cancel_event.is_set():
+            raise RuntimeError("Microphone recording was cancelled.")
         clean = _normalize_for_whisper(samples, 16000, device_label=label)
         if len(clean) < 1600:
             raise RuntimeError(
@@ -645,6 +757,57 @@ def record_audio(
 def is_recording():
     """Return True while a server-side microphone recording is running."""
     return _record_lock.locked()
+
+
+def cancel_recording():
+    """Cancel an in-progress server-side microphone recording."""
+    _cancel_event.set()
+    return True
+
+
+def set_browser_mic_active(active, ttl=45.0):
+    """Report whether a browser tab is actively recording from its mic.
+
+    Expires automatically after `ttl` seconds so a closed/crashed tab can
+    never leave Nova's blurt or speech systems blocked forever.
+    """
+    global _browser_mic_until
+    with _browser_mic_lock:
+        _browser_mic_until = (
+            time.monotonic() + max(5.0, float(ttl)) if active else 0.0
+        )
+    return True
+
+
+def is_browser_mic_active():
+    with _browser_mic_lock:
+        return time.monotonic() < _browser_mic_until
+
+
+def is_mic_active():
+    """Return True if any microphone (server or browser) is recording now."""
+    return is_recording() or is_browser_mic_active()
+
+
+def set_mic_device(device):
+    """Choose which PC microphone is used for server-side recordings.
+
+    `device` may be a waveIn device index (int or numeric string), a name
+    substring, or None/"default" for the Windows default input device.
+    Raises ValueError when the device cannot be found.
+    """
+    if device is None or (
+        isinstance(device, str)
+        and device.strip().lower() in ("", "default", "auto")
+    ):
+        config.MIC_DEVICE = None
+        return True
+    try:
+        _dev_id, explicit_index = _resolve_device_id(device)
+    except RuntimeError as exc:
+        raise ValueError(str(exc)) from exc
+    config.MIC_DEVICE = explicit_index
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -801,6 +964,10 @@ def transcribe(audio_path, language=None):
     audio = _load_audio(audio_path)
     if len(audio) < 800:
         return ""
+    import numpy as np
+
+    # Remove DC offset first so a constant offset cannot masquerade as sound.
+    audio = audio - float(np.mean(audio))
     # Gentle normalization for pre-recorded files (quiet clips become clear).
     peak = float(abs(audio).max()) if len(audio) else 0.0
     if peak < 0.0004:
@@ -942,7 +1109,15 @@ def Whisper_transcribe(audio_path, language=None):
     return transcribe(audio_path, language=language)
 
 
-def Whisper_listen(audio_path=None, seconds=5, device=None, vad=True, max_seconds=None):
+def Whisper_listen(
+    audio_path=None,
+    seconds=5,
+    device=None,
+    vad=True,
+    max_seconds=None,
+    silence_seconds=None,
+    start_timeout=None,
+):
     """Record from the mic (or use a file) and return the text.
 
     With `vad=True` (default), waits for your voice and stops automatically
@@ -954,7 +1129,9 @@ def Whisper_listen(audio_path=None, seconds=5, device=None, vad=True, max_second
         seconds=seconds,
         device=device,
         vad=vad,
+        silence_seconds=silence_seconds,
         max_seconds=max_seconds,
+        start_timeout=start_timeout,
     )
 
 
@@ -963,12 +1140,25 @@ def Whisper_list_microphones():
     return list_microphones()
 
 
+def Whisper_set_mic_device(device=None):
+    """Set the PC microphone used by server recordings (index, name, or None)."""
+    return set_mic_device(device)
+
+
+def Whisper_cancel_recording():
+    """Cancel a server-side microphone recording currently in progress."""
+    return cancel_recording()
+
+
 def Whisper_mic_status():
     """Return microphone and STT status for diagnostics."""
     return {
         "recording": is_recording(),
+        "browser_mic_active": is_browser_mic_active(),
+        "mic_active": is_mic_active(),
         "speaking_tts": _tts_speaking(),
         "devices": list_microphones(),
+        "audio": _audio_endpoint_levels(),
         "configured_device": config.MIC_DEVICE,
         "whisper_model": config.WHISPER_MODEL,
         "model_loaded": _model is not None,
@@ -989,3 +1179,5 @@ whisper_transcribe = Whisper_transcribe
 whisper_listen = Whisper_listen
 whisper_list_microphones = Whisper_list_microphones
 whisper_mic_status = Whisper_mic_status
+whisper_set_mic_device = Whisper_set_mic_device
+whisper_cancel_recording = Whisper_cancel_recording

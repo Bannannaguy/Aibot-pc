@@ -3,13 +3,14 @@
 TTS means "Text To Speech": it turns written words into spoken audio.
 This module uses the Piper Python package and a voice model file (for example
 `voices/glados/glados_piper_medium.onnx`) to create a WAV sound file, then
-plays it using Windows audio.
+plays it through speakers using Win32 waveOut (`winmm.dll`).
 
 Easy functions in this file:
     Piper_start()                       -> load the Piper voice model
     Piper_speak("Hello")                -> create audio and play it out loud
     Piper_save(text, path)              -> save spoken audio to a .wav file
     Piper_play(path)                    -> play an existing .wav file
+    Piper_stop_speaking()               -> stop playback and cancel queued speech
 
 The voice model is loaded only the first time it is needed, because loading it
 takes a moment and uses memory.
@@ -20,6 +21,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import wave
 from pathlib import Path
 
@@ -33,6 +35,7 @@ _voice = None  # filled in by load_voice(), kept loaded for faster speech
 _speak_lock = threading.Lock()
 _gen_lock = threading.Lock()
 _stop_generation = 0
+_active_waveout = None  # HWAVEOUT handle currently playing (guarded by _gen_lock)
 
 
 def _get_stop_generation():
@@ -49,14 +52,17 @@ def stop_speaking():
     global _stop_generation
     with _gen_lock:
         _stop_generation += 1
-    try:
-        import winsound
+        handle = _active_waveout
+        if handle:
+            # waveOutReset cuts off playback from any thread in ~10 ms.
+            # (winsound.PlaySound(None, 0) blocks for seconds behind other
+            # playback threads on this Windows audio stack.)
+            import ctypes
 
-        # Stops async playback and purges queued sounds for this process.
-        winsound.PlaySound(None, 0)
-        winsound.PlaySound(None, getattr(winsound, "SND_PURGE", 0x40))
-    except Exception:
-        pass
+            try:
+                ctypes.windll.winmm.waveOutReset(ctypes.c_void_p(handle))
+            except Exception:
+                pass
     return True
 
 
@@ -160,20 +166,165 @@ def synthesize_to_bytes(text):
     return buffer.getvalue()
 
 
-def play_wav(path):
-    """Play a WAV file through the speakers using Windows built-in audio.
+def _waveout_api():
+    """Set up ctypes signatures for Win32 waveOut playback functions."""
+    import ctypes
+    import ctypes.wintypes as wt
 
-    Returns True if playback succeeded, False otherwise.
+    winmm = ctypes.windll.winmm
+
+    class WaveFormat(ctypes.Structure):
+        _fields_ = [
+            ("wFormatTag", wt.WORD),
+            ("nChannels", wt.WORD),
+            ("nSamplesPerSec", wt.DWORD),
+            ("nAvgBytesPerSec", wt.DWORD),
+            ("nBlockAlign", wt.WORD),
+            ("wBitsPerSample", wt.WORD),
+            ("cbSize", wt.WORD),
+        ]
+
+    class WaveHdr(ctypes.Structure):
+        _fields_ = [
+            ("lpData", ctypes.c_void_p),
+            ("dwBufferLength", wt.DWORD),
+            ("dwBytesRecorded", wt.DWORD),
+            ("dwUser", ctypes.c_void_p),
+            ("dwFlags", wt.DWORD),
+            ("dwLoops", wt.DWORD),
+            ("lpNext", ctypes.c_void_p),
+            ("reserved", ctypes.c_void_p),
+        ]
+
+    winmm.waveOutOpen.argtypes = [
+        ctypes.POINTER(wt.HANDLE),
+        wt.UINT,
+        ctypes.POINTER(WaveFormat),
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wt.DWORD,
+    ]
+    winmm.waveOutPrepareHeader.argtypes = [
+        wt.HANDLE, ctypes.POINTER(WaveHdr), wt.UINT
+    ]
+    winmm.waveOutWrite.argtypes = [
+        wt.HANDLE, ctypes.POINTER(WaveHdr), wt.UINT
+    ]
+    winmm.waveOutReset.argtypes = [wt.HANDLE]
+    winmm.waveOutUnprepareHeader.argtypes = [
+        wt.HANDLE, ctypes.POINTER(WaveHdr), wt.UINT
+    ]
+    winmm.waveOutClose.argtypes = [wt.HANDLE]
+    for fn in (
+        winmm.waveOutOpen,
+        winmm.waveOutPrepareHeader,
+        winmm.waveOutWrite,
+        winmm.waveOutReset,
+        winmm.waveOutUnprepareHeader,
+        winmm.waveOutClose,
+    ):
+        fn.restype = ctypes.c_uint
+    return winmm, WaveFormat, WaveHdr
+
+
+def play_wav(path, gen=None):
+    """Play a WAV file through the speakers and wait until it finishes.
+
+    Uses Win32 waveOut* (handle-based, non-blocking) instead of
+    `winsound.PlaySound` or MCI:
+      - `waveOutWrite` queues PCM asynchronously and `WHDR_DONE` tells us
+        exactly when audio finishes playing.
+      - `waveOutReset(hwo)` from `stop_speaking()` silences audio in ~10 ms
+        from any thread (winsound/MCI block for seconds or deadlock).
+      - A bounded wait (duration + 6s grace) guarantees a reply can never hang
+        forever if Windows has no working speakers consuming audio.
+
+    Pass `gen` (the stop generation captured before speaking) to stop early
+    when speech is cancelled. Returns True if playback completed or ran.
     """
-    path = str(path)
-    try:
-        import winsound
+    import ctypes
+    import ctypes.wintypes as wt
 
-        winsound.PlaySound(path, winsound.SND_FILENAME)
-        return True
+    global _active_waveout
+
+    try:
+        winmm, WaveFormat, WaveHdr = _waveout_api()
+        with wave.open(str(path), "rb") as wf:
+            channels = wf.getnchannels()
+            rate = wf.getframerate()
+            width = wf.getsampwidth()
+            frames = wf.getnframes()
+            pcm = wf.readframes(frames)
+        duration = frames / float(rate or 16000)
+        fmt = WaveFormat(
+            1, channels, rate, rate * channels * width,
+            channels * width, width * 8, 0,
+        )
     except Exception as exc:
-        print(f"Warning: could not play audio with winsound: {exc}")
+        print(f"Warning: could not read WAV for playback: {exc}")
         return False
+
+    hwo = wt.HANDLE()
+    err = winmm.waveOutOpen(
+        ctypes.byref(hwo), 0xFFFFFFFF, ctypes.byref(fmt), None, None, 0
+    )
+    if err != 0:
+        print(
+            f"Warning: no audio output device available (waveOutOpen error {err}). "
+            "Check Windows Sound > Output (connect/unmute speakers or headphones)."
+        )
+        return False
+
+    handle_val = int(hwo.value or 0)
+    with _gen_lock:
+        _active_waveout = handle_val
+
+    buf = None
+    hdr = None
+    try:
+        buf = (ctypes.c_ubyte * len(pcm)).from_buffer_copy(pcm)
+        hdr = WaveHdr(
+            ctypes.cast(buf, ctypes.c_void_p), len(pcm), 0, None, 0, 0, None, None
+        )
+        hdr_size = ctypes.sizeof(WaveHdr)
+        err = winmm.waveOutPrepareHeader(hwo, ctypes.byref(hdr), hdr_size)
+        if err != 0:
+            return False
+        err = winmm.waveOutWrite(hwo, ctypes.byref(hdr), hdr_size)
+        if err != 0:
+            return False
+
+        WHDR_DONE = 0x00010000
+        deadline = time.monotonic() + duration + 6.0
+        while True:
+            if gen is not None and gen != _get_stop_generation():
+                break
+            if hdr.dwFlags & WHDR_DONE:
+                break
+            if time.monotonic() >= deadline:
+                # Windows never consumed the audio (stalled/disconnected
+                # endpoint or muted driver). Move on instead of hanging.
+                print(
+                    "Warning: speaker playback timed out. Check Windows "
+                    "Sound > Output device and speaker volume/mute."
+                )
+                break
+            time.sleep(0.03)
+        return True
+    finally:
+        with _gen_lock:
+            if _active_waveout == handle_val:
+                _active_waveout = None
+        # Reset returns queued buffers so unprepare/close never block or leak.
+        winmm.waveOutReset(hwo)
+        if hdr is not None:
+            try:
+                winmm.waveOutUnprepareHeader(
+                    hwo, ctypes.byref(hdr), ctypes.sizeof(WaveHdr)
+                )
+            except Exception:
+                pass
+        winmm.waveOutClose(hwo)
 
 
 def speak(text, output_path=None, play=True):
@@ -185,7 +336,10 @@ def speak(text, output_path=None, play=True):
         play: Set False to only generate the file without playing it.
 
     Returns:
-        Path to the generated WAV file, or None if text was empty.
+        Path to the saved WAV file when `output_path` was given (even with
+        `play=False` or if queued playback was cancelled), otherwise None
+        (temporary playback files are deleted after playback). Also returns
+        None if text was empty or speech was cancelled while waiting to speak.
     """
     text = clean_text_for_speech(text)
     if not text:
@@ -202,7 +356,7 @@ def speak(text, output_path=None, play=True):
             # Caller wants to keep the file.
             path = synthesize_to_wav(text, output_path)
             if play and gen == _get_stop_generation():
-                play_wav(path)
+                play_wav(path, gen=gen)
             return path
 
         # No output path: use a temporary file, play it, then delete it so audio
@@ -215,7 +369,7 @@ def speak(text, output_path=None, play=True):
         try:
             synthesize_to_wav(text, temp_path)
             if play and gen == _get_stop_generation():
-                play_wav(temp_path)
+                play_wav(temp_path, gen=gen)
         finally:
             # finally always runs, even if synthesis/playback failed.
             try:
@@ -267,7 +421,7 @@ def Piper_play(path):
     with _speak_lock:
         if gen != _get_stop_generation():
             return False
-        return play_wav(path)
+        return play_wav(path, gen=gen)
 
 
 def Piper_stop_speaking():

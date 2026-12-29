@@ -50,6 +50,12 @@
   const attachmentThumb = $("attachmentThumb");
   const attachmentRemove = $("attachmentRemove");
 
+  const micBar = $("micBar");
+  const micStatusText = $("micStatusText");
+  const micMeterFill = $("micMeterFill");
+  const micCancelBtn = $("micCancelBtn");
+  const micSourceSelect = $("micSourceSelect");
+
   const MEMORY_CATEGORIES = [
     { key: "short_term", label: "SHORT-TERM" },
     { key: "personal", label: "PERSONAL" },
@@ -78,6 +84,13 @@
   let blurtLastId = null;
   let pendingBlurts = [];
   let speechChain = Promise.resolve();
+  // Incremented whenever the user barges in (presses MIC / stops speech) so
+  // any replies already queued for speaking are dropped instead of playing.
+  let speechGeneration = 0;
+  let micSession = null; // active mic capture handle { stop, cancel }
+  let micSourcePref = localStorage.getItem("nova.micSource") || "auto";
+  let pcMicDevices = [];
+  let speakerMuted = false;
 
   // ---------- Rendering ----------
   // Convert <, >, &, quotes into safe HTML codes so user/model text cannot
@@ -174,7 +187,11 @@
     promptBtn.disabled = value;
     camBtn.disabled = value;
     statusDot.className = "dot" + (value ? " busy" : "");
-    statusText.textContent = value ? "RECEIVING..." : "ONLINE";
+    statusText.textContent = value
+      ? "RECEIVING..."
+      : recording
+        ? "LISTENING..."
+        : "ONLINE";
   }
 
   function mic_pressed() {
@@ -187,22 +204,41 @@
   function updateVoiceButton() {
     voiceBtn.textContent = `VOICE: ${voiceEnabled ? "ON" : "OFF"}`;
     voiceBtn.classList.toggle("active", voiceEnabled);
-    voiceBtn.title = voiceEnabled
-      ? "Nova's replies are spoken out loud"
-      : "Click to speak Nova's replies out loud";
+    voiceBtn.classList.toggle("speaker-warning", speakerMuted);
+    if (speakerMuted && voiceEnabled) {
+      voiceBtn.title =
+        "Windows speakers are muted or at 0 volume — Nova's voice will not be audible until you unmute them in Windows Sound settings";
+    } else {
+      voiceBtn.title = voiceEnabled
+        ? "Nova's replies are spoken out loud"
+        : "Click to speak Nova's replies out loud";
+    }
+  }
+
+  function stopSpeakingLocal() {
+    // Barge-in: drop queued speech locally and stop Piper on the PC speakers.
+    speechGeneration += 1;
+    pendingBlurts = [];
+    fetch("/api/voice/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }).catch(() => {});
   }
 
   function speakReply(text) {
     // Queue speech in order so a blurt never talks over a chat reply (or
-    // another blurt). Each fetch finishes once the WAV finishes playing.
+    // another blurt). Skip anything queued before a MIC barge-in or VOICE OFF.
+    const gen = speechGeneration;
     speechChain = speechChain
-      .then(() =>
-        fetch("/api/voice/speak", {
+      .then(() => {
+        if (gen !== speechGeneration || !voiceEnabled || recording) return null;
+        return fetch("/api/voice/speak", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text }),
-        })
-      )
+        });
+      })
       .catch(() => {});
   }
 
@@ -285,43 +321,490 @@
     }
   }
 
-  async function listenMessage() {
-    if (busy || recording) return;
-    recording = true;
-    micBtn.disabled = true;
-    micBtn.textContent = "LISTENING";
-    micBtn.classList.add("listening");
-    statusDot.className = "dot busy";
-    statusText.textContent = "LISTENING...";
+  // ---------- Microphone input ----------
+  // Browser mic uses Web Audio PCM -> 16 kHz WAV (no MediaRecorder/ffmpeg
+  // needed). When browser mic is unavailable (e.g. LAN over HTTP), we fall
+  // back to the server's Windows waveIn recorder via /api/voice/listen.
 
-    let heard = "";
+  function reportBrowserMic(active) {
+    fetch("/api/voice/mic", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recording: active }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  function setMicUi(state, message, indeterminate) {
+    micBar.classList.toggle("hidden", state === "idle");
+    micBar.classList.toggle("processing", state === "processing");
+    micBar.classList.toggle("indeterminate", !!indeterminate);
+    micBtn.classList.toggle("listening", state === "listening");
+    micBtn.disabled = state === "processing" || (state === "idle" && busy);
+    micBtn.textContent = state === "listening" ? "STOP" : state === "processing" ? "..." : "MIC";
+    micBtn.title =
+      state === "listening"
+        ? "Listening... click STOP to send now, pause speaking to auto-send"
+        : state === "processing"
+          ? "Transcribing your voice..."
+          : "Talk to Nova: click MIC, speak, then click STOP or pause to send";
+    if (message) micStatusText.textContent = message;
+    if (state !== "listening") micMeterFill.style.width = "0%";
+    if (state === "listening") {
+      statusDot.className = "dot busy";
+      statusText.textContent = "LISTENING...";
+    } else if (!busy) {
+      statusDot.className = "dot";
+      statusText.textContent = "ONLINE";
+    }
+  }
+
+  function resampleLinear(input, fromRate, toRate) {
+    if (fromRate === toRate || !input.length) return input;
+    // Gentle one-pole low-pass (~7 kHz) before downsampling to reduce aliasing.
+    let filtered = input;
+    if (fromRate > toRate) {
+      filtered = new Float32Array(input.length);
+      const alpha = 1 - Math.exp((-2 * Math.PI * 7000) / fromRate);
+      let prev = 0;
+      for (let i = 0; i < input.length; i++) {
+        prev = prev + alpha * (input[i] - prev);
+        filtered[i] = prev;
+      }
+    }
+    const outLength = Math.max(1, Math.round((filtered.length * toRate) / fromRate));
+    const out = new Float32Array(outLength);
+    const ratio = fromRate / toRate;
+    for (let i = 0; i < outLength; i++) {
+      const pos = i * ratio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const a = filtered[idx] || 0;
+      const b = idx + 1 < filtered.length ? filtered[idx + 1] : a;
+      out[i] = a + (b - a) * frac;
+    }
+    return out;
+  }
+
+  function encodeWav16k(samples) {
+    const numSamples = samples.length;
+    const buffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(buffer);
+    const writeStr = (off, s) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true); // format = PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, 16000, true); // sample rate
+    view.setUint32(28, 32000, true); // byte rate
+    view.setUint16(32, 2, true); // block align
+    view.setUint16(34, 16, true); // bits per sample
+    writeStr(36, "data");
+    view.setUint32(40, numSamples * 2, true);
+    let off = 44;
+    for (let i = 0; i < numSamples; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(off, Math.round(s < 0 ? s * 32768 : s * 32767), true);
+      off += 2;
+    }
+    return new Uint8Array(buffer);
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  function makeMicCancelError() {
+    const err = new Error("Microphone recording cancelled.");
+    err.micCancelled = true;
+    return err;
+  }
+
+  async function transcribePcm(pcm, sampleRate) {
+    const pcm16k = resampleLinear(pcm, sampleRate, 16000);
+    const wavBytes = encodeWav16k(pcm16k);
+    const res = await fetch("/api/voice/transcribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ audio: bytesToBase64(wavBytes) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Transcription failed (HTTP ${res.status})`);
+    }
+    return (data.text || "").trim();
+  }
+
+  async function captureViaBrowserMic() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !AudioCtx) {
+      throw new Error("Browser mic needs localhost or HTTPS (getUserMedia unavailable).");
+    }
+
+    setMicUi("listening", "CONNECTING TO MICROPHONE...", true);
+    let stopSession = null;
+    let rejectCancel = null;
+    const cancelPromise = new Promise((_, rej) => {
+      rejectCancel = rej;
+    });
+    // Swallow unhandled rejection if getUserMedia settles first.
+    cancelPromise.catch(() => {});
+
+    const session = {
+      stop: () => {
+        if (stopSession) stopSession("manual");
+        else rejectCancel(makeMicCancelError());
+      },
+      cancel: () => {
+        rejectCancel(makeMicCancelError());
+        if (stopSession) stopSession("cancel");
+      },
+    };
+    micSession = session;
+
+    let stream = null;
+    let permTimer = null;
+    let ctx = null;
+    let processor = null;
+    let source = null;
+    let silentGain = null;
+    let reportTimer = null;
+    let vadTimer = null;
+    let graphTimer = null;
+    let cleanedUp = false;
+
+    const cleanupAudio = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (reportTimer) clearInterval(reportTimer);
+      if (vadTimer) clearInterval(vadTimer);
+      if (graphTimer) clearInterval(graphTimer);
+      if (processor) {
+        processor.onaudioprocess = null;
+        try { processor.disconnect(); } catch (_) {}
+      }
+      try { if (source) source.disconnect(); } catch (_) {}
+      try { if (silentGain) silentGain.disconnect(); } catch (_) {}
+      if (stream) stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+      if (ctx) { try { ctx.close().catch(() => {}); } catch (_) {} }
+      reportBrowserMic(false);
+    };
+
     try {
-      const res = await fetch("/api/voice/listen", {
+      permTimer = setTimeout(() => {
+        rejectCancel(new Error("Microphone permission timed out (10s). Allow access or choose MIC: PC DEFAULT."));
+      }, 10000);
+
+      stream = await Promise.race([
+        navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: { ideal: 1 },
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        }),
+        cancelPromise,
+      ]);
+      clearTimeout(permTimer);
+      permTimer = null;
+
+      if (micSession !== session || session.cancelled) {
+        throw makeMicCancelError();
+      }
+
+      // Run the capture graph on a "none" (no-output) sink when supported.
+      // With the default speaker sink, Web Audio freezes (currentTime never
+      // advances, onaudioprocess never fires) whenever Windows' default output
+      // device is unplugged, a stalled HDMI monitor, or a sleeping headset.
+      // We never play sound through this context anyway (silentGain is 0).
+      ctx = null;
+      try {
+        ctx = new AudioCtx({ sinkId: { type: "none" } });
+      } catch (_) {
+        ctx = null;
+      }
+      if (!ctx) ctx = new AudioCtx();
+      if (ctx.state === "suspended") {
+        try { await ctx.resume(); } catch (_) {}
+      }
+      if (ctx.setSinkId) {
+        try { await ctx.setSinkId({ type: "none" }); } catch (_) {}
+      }
+      const sampleRate = ctx.sampleRate || 48000;
+      source = ctx.createMediaStreamSource(stream);
+      processor = ctx.createScriptProcessor(2048, 1, 1);
+      silentGain = ctx.createGain();
+      silentGain.gain.value = 0; // keep graph running without audible feedback
+      source.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+
+      reportBrowserMic(true);
+
+      const pcm = await new Promise((resolve, rejectPcm) => {
+        const chunks = [];
+        let totalSamples = 0;
+        let noiseFloor = 0.004;
+        let speechStarted = false;
+        const startTime = performance.now();
+        let lastSpeechAt = startTime;
+        let finished = false;
+
+        const finish = (reason) => {
+          if (finished) return;
+          finished = true;
+          cleanupAudio();
+          if (reason === "cancel") {
+            resolve({ cancelled: true });
+            return;
+          }
+          if (reason === "no-speech" || totalSamples < sampleRate * 0.3) {
+            resolve({ noSpeech: true });
+            return;
+          }
+          const merged = new Float32Array(totalSamples);
+          let offset = 0;
+          for (const c of chunks) {
+            merged.set(c, offset);
+            offset += c.length;
+          }
+          resolve({ pcm: merged, sampleRate });
+        };
+
+        stopSession = (mode) => finish(mode === "cancel" ? "cancel" : "manual");
+
+        const checkAutoStop = () => {
+          if (finished) return;
+          const now = performance.now();
+          if (!speechStarted && now - startTime >= 8000) {
+            finish("no-speech");
+            return;
+          }
+          if (speechStarted && now - lastSpeechAt >= 1400) {
+            finish("silence");
+            return;
+          }
+          if (now - startTime >= 20000) finish("max");
+        };
+
+        processor.onaudioprocess = (event) => {
+          if (finished) return;
+          const input = new Float32Array(event.inputBuffer.getChannelData(0));
+          chunks.push(input);
+          totalSamples += input.length;
+
+          let sumSq = 0;
+          for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
+          const rms = Math.sqrt(sumSq / input.length);
+
+          const level = Math.min(100, Math.round(Math.pow(Math.min(1, rms * 9), 0.7) * 100));
+          micMeterFill.style.width = level + "%";
+
+          if (rms < noiseFloor * 2.5) noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+          const threshold = Math.max(0.015, noiseFloor * 3.5);
+          if (rms >= threshold) {
+            if (!speechStarted) {
+              speechStarted = true;
+              micStatusText.textContent = "HEARING YOU — pause or click STOP to send";
+            }
+            lastSpeechAt = performance.now();
+          }
+          checkAutoStop();
+        };
+
+        reportTimer = setInterval(() => reportBrowserMic(true), 15000);
+        vadTimer = setInterval(checkAutoStop, 100);
+        // If no audio callbacks arrive within 2.5s, the browser audio engine
+        // is stalled. Reject fast so runMicFlow falls back to the PC mic
+        // instead of silently timing out with "no speech" after 8s.
+        graphTimer = setInterval(() => {
+          if (finished) return;
+          if (totalSamples === 0 && performance.now() - startTime >= 2500) {
+            finished = true;
+            rejectPcm(
+              new Error("Browser audio graph produced no samples (audio clock stalled).")
+            );
+          }
+        }, 200);
+      });
+
+      if (pcm.cancelled) return { text: "", reason: "cancel" };
+      if (pcm.noSpeech) return { text: "", reason: "no-speech" };
+
+      setMicUi("processing", "TRANSCRIBING...", false);
+      const text = await transcribePcm(pcm.pcm, pcm.sampleRate);
+      return { text, reason: text ? "ok" : "empty" };
+    } catch (err) {
+      cleanupAudio();
+      throw err;
+    } finally {
+      if (permTimer) clearTimeout(permTimer);
+      cleanupAudio();
+    }
+  }
+
+  async function captureViaPcMic(deviceIdx) {
+    setMicUi("listening", "PC MIC LISTENING — speak now (stops on pause)", true);
+    let stopRequested = false;
+    const cancelOnServer = () => {
+      stopRequested = true;
+      fetch("/api/voice/mic", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ seconds: 5 }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      heard = (data.text || "").trim();
-      if (!heard) throw new Error("No speech recognized. Try again.");
+        body: JSON.stringify({ cancel: true }),
+      }).catch(() => {});
+    };
+    micSession = { stop: cancelOnServer, cancel: cancelOnServer };
+
+    const body = {
+      seconds: 20,
+      vad: true,
+      max_seconds: 20,
+      silence_seconds: 1.2,
+      start_timeout: 8,
+    };
+    if (deviceIdx !== null && Number.isInteger(deviceIdx)) body.device = deviceIdx;
+
+    const res = await fetch("/api/voice/listen", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data.cancelled || stopRequested) return { text: "", reason: "cancel" };
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const text = (data.text || "").trim();
+    return { text, reason: text ? "ok" : "empty" };
+  }
+
+  async function runMicFlow(wantPc, deviceIdx) {
+    let heard = "";
+    try {
+      let outcome;
+      if (wantPc) {
+        outcome = await captureViaPcMic(deviceIdx);
+      } else {
+        try {
+          outcome = await captureViaBrowserMic();
+        } catch (err) {
+          if (err && err.micCancelled) throw err;
+          // Browser mic blocked/unavailable: automatically try PC microphone.
+          outcome = await captureViaPcMic(null).catch((pcErr) => {
+            throw new Error(
+              `Browser mic: ${err.message} | PC mic: ${String(pcErr.message || pcErr).replace(/^Voice input failed:\s*/i, "")}`
+            );
+          });
+          addMessage("assistant", "Using the PC microphone for this recording.", {});
+        }
+      }
+      if (outcome.reason === "ok" && outcome.text) {
+        heard = outcome.text;
+      } else if (outcome.reason === "no-speech") {
+        addMessage(
+          "assistant",
+          "No speech detected (8s limit). Click MIC and speak once the mic light turns on.",
+          { error: true }
+        );
+      } else if (outcome.reason === "empty") {
+        addMessage("assistant", "Didn't catch that — try speaking a little louder or closer.", {
+          error: true,
+        });
+      }
     } catch (err) {
-      addMessage("assistant", `Voice input failed: ${err.message}`, { error: true });
+      if (!err || !err.micCancelled) {
+        addMessage("assistant", `Voice input failed: ${err.message || err}`, { error: true });
+      }
     } finally {
       recording = false;
-      micBtn.disabled = false;
-      micBtn.textContent = "MIC";
-      micBtn.classList.remove("listening");
-      if (!busy) {
-        statusDot.className = "dot";
-        statusText.textContent = "ONLINE";
-      }
+      micSession = null;
+      reportBrowserMic(false);
+      setMicUi("idle");
+      if (!heard) flushBlurts();
     }
 
     if (heard) {
       inputEl.value = heard;
       autoResize();
       await sendMessage();
+    }
+  }
+
+  function listenMessage() {
+    if (recording) {
+      // Second click on MIC acts as STOP: finish recording and transcribe now.
+      if (micSession && micSession.stop) micSession.stop();
+      return;
+    }
+    if (busy) return;
+    recording = true;
+    micPressed = true;
+    // Barge in on Nova's voice (queued speech + currently playing Piper).
+    stopSpeakingLocal();
+
+    const canBrowserMic = !!(
+      navigator.mediaDevices &&
+      navigator.mediaDevices.getUserMedia &&
+      window.isSecureContext !== false
+    );
+    const pref = micSourcePref || "auto";
+    const wantPc = pref === "pc" || pref.indexOf("pc:") === 0 || !canBrowserMic;
+    const deviceIdx = pref.indexOf("pc:") === 0 ? Number(pref.slice(3)) : null;
+    runMicFlow(wantPc, Number.isInteger(deviceIdx) ? deviceIdx : null);
+  }
+
+  function cancelActiveMic() {
+    if (recording && micSession && micSession.cancel) micSession.cancel();
+  }
+
+  function populateMicSources() {
+    const current = micSourcePref;
+    micSourceSelect.innerHTML =
+      '<option value="auto">MIC: AUTO</option>' +
+      '<option value="browser">MIC: BROWSER</option>' +
+      '<option value="pc">MIC: PC DEFAULT</option>';
+    for (const d of pcMicDevices) {
+      const opt = document.createElement("option");
+      opt.value = `pc:${d.index}`;
+      const label = `PC: ${d.name}`;
+      opt.textContent = label.length > 28 ? label.slice(0, 27) + "…" : label;
+      opt.title = d.name;
+      micSourceSelect.appendChild(opt);
+    }
+    const values = Array.from(micSourceSelect.options).map((o) => o.value);
+    micSourceSelect.value = values.includes(current) ? current : "auto";
+  }
+
+  async function initMicStatus() {
+    try {
+      // Clear any stale browser-mic flag left behind by a page reload.
+      const res = await fetch("/api/voice/mic", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recording: false }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      pcMicDevices = Array.isArray(data.devices) ? data.devices : [];
+      populateMicSources();
+      const render = data.audio && data.audio.render;
+      if (render && (render.muted || render.volume === 0)) {
+        speakerMuted = true;
+        updateVoiceButton();
+      }
+    } catch (_) {
+      // Voice status is best-effort; recording still works without it.
     }
   }
 
@@ -536,6 +1019,7 @@
 
   async function resetSession() {
     if (busy) return;
+    stopSpeakingLocal();
     setBusy(true);
     try {
       await fetch("/api/reset", { method: "POST" });
@@ -927,14 +1411,25 @@
   });
 
   sendBtn.addEventListener("click", sendMessage);
-  micBtn.addEventListener("click", () => {
-    micPressed = true;
-    listenMessage();
+  micBtn.addEventListener("click", listenMessage);
+  micCancelBtn.addEventListener("click", cancelActiveMic);
+  micSourceSelect.addEventListener("change", () => {
+    micSourcePref = micSourceSelect.value;
+    localStorage.setItem("nova.micSource", micSourcePref);
+    if (micSourcePref === "pc" || micSourcePref.indexOf("pc:") === 0) {
+      const idx = micSourcePref.indexOf("pc:") === 0 ? Number(micSourcePref.slice(3)) : null;
+      fetch("/api/voice/mic", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device: Number.isInteger(idx) ? idx : null }),
+      }).catch(() => {});
+    }
   });
   voiceBtn.addEventListener("click", () => {
     voiceEnabled = !voiceEnabled;
     localStorage.setItem("nova.voice", voiceEnabled ? "1" : "0");
     updateVoiceButton();
+    if (!voiceEnabled) stopSpeakingLocal();
   });
   blurtBtn.addEventListener("click", () => {
     blurtEnabled = !blurtEnabled;
@@ -979,9 +1474,16 @@
   });
   attachmentRemove.addEventListener("click", clearAttachment);
   window.addEventListener("beforeunload", stopCameraStream);
+  window.addEventListener("pagehide", () => {
+    if (recording) reportBrowserMic(false);
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    if (recording) {
+      cancelActiveMic();
+      return;
+    }
     if (!promptModal.classList.contains("hidden")) closePromptModal();
     if (!memoryModal.classList.contains("hidden")) closeMemoryModal();
     if (!cameraModal.classList.contains("hidden")) closeCameraModal();
@@ -994,5 +1496,6 @@
   pollBlurts();
   setInterval(pollBlurts, 5000);
   loadState();
+  initMicStatus();
   inputEl.focus();
 })();

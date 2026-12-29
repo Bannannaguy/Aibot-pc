@@ -14,7 +14,7 @@ import re
 import threading
 import time
 
-from . import backend, camera, config, mood, ollama, tts
+from . import backend, camera, config, mood, ollama, stt, tts
 
 # Varied triggers so every blurt feels different, not a repeated catchphrase.
 TEXT_TRIGGERS = (
@@ -231,9 +231,13 @@ def _run_loop():
                 manual = True
             elif _state["enabled"] and time.monotonic() >= _next_deadline:
                 now = time.monotonic()
-                # Don't blurt over an active reply or right after the user
-                # spoke; try again 15 seconds later instead.
-                if _chat_active > 0 or now - _last_user_activity < 15:
+                # Don't blurt over an active reply, while any microphone is
+                # recording, or right after the user spoke; try again in 15s.
+                if (
+                    _chat_active > 0
+                    or now - _last_user_activity < 15
+                    or stt.is_mic_active()
+                ):
                     _next_deadline = now + 15
                 else:
                     run_blurt = True

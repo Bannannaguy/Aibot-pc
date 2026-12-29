@@ -42,8 +42,9 @@ def mic_pressed():
 
 
 def take_speech():
-    """Record from the microphone and return the recognized text."""
-    return server.Whisper_listen()
+    """Record from the microphone (voice-activated) and return the text."""
+    print("Listening... (speak now; recording stops after a short pause)")
+    return server.Whisper_listen(vad=True)
 
 
 def speak_reply(reply):
@@ -56,28 +57,49 @@ feed_text = send_text
 
 
 def chat_loop():
-    """Simple loop: start Ollama, take text or speech, send it, reply."""
+    """Simple loop: start Ollama, take text or speech, send it, reply.
+
+    Type a message and press Enter to chat, type `v` (or `mic`) to speak into
+    the microphone, or type `quit` / press Ctrl+C to exit. Silence or mic
+    errors never close the chat session.
+    """
     server.Ollama_start()
     server.Whisper_start()
     server.Piper_start()
     try:
         while True:
             try:
-                if mic_pressed():
-                    print("Listening...")
-                    text = take_speech()
+                use_voice = mic_pressed()
+                if not use_voice:
+                    typed = take_text()
+                    lowered = typed.lower()
+                    if lowered in ("quit", "exit", "q"):
+                        break
+                    use_voice = lowered in ("v", "/v", "mic", "voice", "/voice")
+                    text = "" if use_voice else typed
                 else:
-                    text = take_text()
+                    text = ""
+                if use_voice:
+                    try:
+                        text = take_speech()
+                    except RuntimeError as exc:
+                        print(f"Mic: {exc}")
+                        continue
             except (EOFError, KeyboardInterrupt):
                 print()
                 break
             if not text:
-                break
+                if not use_voice:
+                    # Blank Enter just shows a fresh prompt again.
+                    continue
+                print("Didn't catch that — try speaking a little louder or closer.")
+                continue
             reply = send_text(text)
             print_reply(reply)
             speak_reply(reply)
     finally:
-        # Free Ollama RAM when the chat session ends.
+        # Free Ollama RAM and stop any audio when the chat session ends.
+        server.Piper_stop_speaking()
         server.Ollama_stop()
 
 

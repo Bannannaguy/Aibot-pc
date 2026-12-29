@@ -39,10 +39,9 @@ WHISPER_COMPUTE_TYPE = os.environ.get("NOVA_WHISPER_COMPUTE_TYPE", "int8")
 # languages). Set NOVA_WHISPER_LANGUAGE=auto (or empty) to auto-detect.
 _lang_env = os.environ.get("NOVA_WHISPER_LANGUAGE", "en").strip()
 WHISPER_LANGUAGE = None if _lang_env.lower() in ("", "auto") else _lang_env
-# Gentle context hint for names/words Nova hears often.
-WHISPER_INITIAL_PROMPT = os.environ.get(
-    "NOVA_WHISPER_PROMPT", "Nova, computer, workshop, robot, Python, Ollama."
-)
+# Optional context hint for words Nova hears often (off by default so Whisper
+# does not repeat prompt words on quiet audio; set NOVA_WHISPER_PROMPT to enable).
+WHISPER_INITIAL_PROMPT = os.environ.get("NOVA_WHISPER_PROMPT", "")
 # Microphone device: None/empty = Windows default input; index or name substring.
 _mic_env = os.environ.get("NOVA_MIC_DEVICE", "").strip()
 MIC_DEVICE = None if not _mic_env else (
@@ -120,8 +119,15 @@ MOOD_MIN = -5
 MOOD_MAX = 5
 DEFAULT_MOOD = 0
 MAX_MEMORIES = 200
-MAX_SHORT_TERM_MEMORIES = 10  # oldest short-term memory is removed after this
-MAX_INJECTED_MEMORIES = 6  # most memories sent with one chat message
+MAX_SHORT_TERM_MEMORIES = int(
+    os.environ.get("NOVA_MAX_SHORT_TERM_MEMORIES", "10")
+)  # oldest short-term memory is removed after this
+MAX_GENERAL_MEMORIES = int(
+    os.environ.get("NOVA_MAX_GENERAL_MEMORIES", "20")
+)  # oldest general memory is dropped after this
+MAX_INJECTED_MEMORIES = int(
+    os.environ.get("NOVA_MAX_INJECTED_MEMORIES", "6")
+)  # most memories sent with one chat message
 MEMORY_MAX_CHARS = 300  # keeps long messages from bloating the prompt
 MEMORY_CATEGORIES = ("short_term", "personal", "preferences", "routine", "general")
 DEFAULT_MEMORY_CATEGORY = "general"

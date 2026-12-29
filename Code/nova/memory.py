@@ -73,29 +73,47 @@ def _write_memories(memories):
         print(f"Warning: could not save memories: {exc}")
 
 
-def _trim_short_term(memories):
-    """Keep only the newest MAX_SHORT_TERM_MEMORIES short-term entries.
-
-    Other categories (personal, preferences, routine, general) are never
-    trimmed here. The list is stored oldest-first, so the oldest short-term
-    indexes are removed first.
-    """
-    short_indices = [
-        i for i, m in enumerate(memories) if m.get("category") == "short_term"
-    ]
-    overflow = len(short_indices) - config.MAX_SHORT_TERM_MEMORIES
+def _trim_category(memories, category, max_count):
+    """Keep only the newest `max_count` entries of one category."""
+    max_count = max(0, int(max_count))
+    indices = [i for i, m in enumerate(memories) if m.get("category") == category]
+    overflow = len(indices) - max_count
     if overflow <= 0:
         return list(memories), []
     # Using a set makes the `i in drop` check O(1) instead of scanning a list.
-    drop = set(short_indices[:overflow])
+    drop = set(indices[:overflow])
     kept = []
     removed = []
-    for i, memory in enumerate(memories):
+    for i, m in enumerate(memories):
         if i in drop:
-            removed.append(memory)
+            removed.append(m)
         else:
-            kept.append(memory)
+            kept.append(m)
     return kept, removed
+
+
+def _trim_memories(memories):
+    """Enforce per-category limits for short-term (10) and general (20).
+
+    The list is stored oldest-first, so when a category exceeds its limit its
+    oldest entries are removed and the newest ones stay. Other categories
+    (personal, preferences, routine) are never trimmed here.
+    Returns (kept, removed_list).
+    """
+    trimmed, removed_short = _trim_category(
+        list(memories), "short_term", config.MAX_SHORT_TERM_MEMORIES
+    )
+    trimmed, removed_general = _trim_category(
+        trimmed, "general", config.MAX_GENERAL_MEMORIES
+    )
+    return trimmed, removed_short + removed_general
+
+
+def _trim_short_term(memories):
+    """Keep only the newest MAX_SHORT_TERM_MEMORIES short-term entries."""
+    return _trim_category(
+        list(memories), "short_term", config.MAX_SHORT_TERM_MEMORIES
+    )
 
 
 def load_memories():
@@ -130,9 +148,12 @@ def load_memories():
         pass
     except (OSError, ValueError):
         print(f"Warning: could not read memories from {MEMORY_FILE}")
-    memories, _ = _trim_short_term(memories)
+    memories, removed = _trim_memories(memories)
     with _lock:
         _memories[:] = memories[-config.MAX_MEMORIES:]
+    for old in removed:
+        label = "Short-term" if old.get("category") == "short_term" else old.get("category", "Memory").title()
+        print(f"{label} memory limit reached, expired: {old['text']}")
     return len(_memories)
 
 
@@ -149,7 +170,11 @@ def categories_payload():
 
 
 def add_memory(text, category=None):
-    """Add one memory, skip duplicates, and enforce the short-term limit."""
+    """Add one memory, skip duplicates, and enforce per-category limits.
+
+    Short-term keeps the newest 10; general keeps the newest 20 (oldest of
+    that category is dropped when the limit is exceeded).
+    """
     # Collapse extra whitespace so "hi   nova" and "hi nova" count as the same.
     text = " ".join(str(text).split()).strip().strip("\"'").strip()
     if not text:
@@ -165,12 +190,15 @@ def add_memory(text, category=None):
         _memories.append(
             {"text": text, "category": category, "created": _now_iso()}
         )
-        trimmed, removed = _trim_short_term(_memories)
+        trimmed, removed = _trim_memories(_memories)
         _memories[:] = trimmed[-config.MAX_MEMORIES :]
         _write_memories(_memories)
     print(f"Memory saved [{category}]: {text}")
     for old in removed:
-        print(f"Short-term memory expired: {old['text']}")
+        if old.get("category") == "short_term":
+            print(f"Short-term memory expired: {old['text']}")
+        else:
+            print(f"General memory limit ({config.MAX_GENERAL_MEMORIES}) reached, expired: {old['text']}")
     return True
 
 
@@ -327,47 +355,230 @@ _STOPWORDS = frozenset(
     a about after again all also am an and any are as at be because been before
     being but by can could did do does doing don't dont for from get got had has
     have having he her here hers him his how i if in into is it its just know
-    like me more most my no nor not now of off on once only or other our out over
-    own please really remember same she should so some such tell than that the
-    their them then there these they this those through to too under until up
-    very was we were what when where which while who whom why will with would yes
-    you your yours
+    me more most my no nor not now of off on once only or other our out over
+    own please really recall memories memory remember same she should so some
+    such tell than that the their them then there these they thing things stuff
+    this those through to too under until up very was we were what when where
+    which while who whom why will with would yes you your yours
     """.split()
+)
+# Note: "like" was removed from stopwords so preference memories ("I like tea")
+# can match preference questions ("what do I like?").
+
+# Small synonym groups so related words pull the same memories (for example a
+# memory saying "laptop" can be recalled by asking about "my computer").
+_SYNONYM_GROUPS = (
+    ("computer", "pc", "laptop", "machine", "desktop"),
+    ("microphone", "mic", "voice", "audio"),
+    ("speak", "talk", "say", "voice"),
+    ("photo", "picture", "image", "snapshot"),
+    ("camera", "webcam", "photo", "picture"),
+    ("code", "coding", "program", "script", "python"),
+    ("project", "build", "making"),
+    ("name", "called", "named"),
+    ("favorite", "favourite", "prefer", "preference"),
+    ("like", "love", "enjoy", "prefer"),
+    ("job", "work", "career"),
+    ("friend", "buddy", "pal"),
 )
 
 
+def _stem(word):
+    """Light plural/verb normalizer applied the same way to queries and memories."""
+    w = word
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 5 and w.endswith("ing"):
+        w = w[:-3]
+    elif len(w) > 4 and w.endswith("ed"):
+        w = w[:-2]
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        w = w[:-1]
+    # "running" -> "runn" -> "run", "stopped" -> "stopp" -> "stop".
+    if len(w) > 2 and w[-1] == w[-2] and w[-1] not in "lsz":
+        w = w[:-1]
+    return w
+
+
 def _keywords(text):
-    """Turn text into a set of useful lowercase words for overlap matching."""
+    """Turn text into a set of normalized lowercase words for matching."""
     words = set()
     for raw in _WORD_RE.findall(str(text).lower()):
-        word = raw.replace("'s", "").strip("'")
+        word = _stem(raw.replace("'s", "").strip("'"))
         if len(word) < 3 or word in _STOPWORDS:
             continue
-        # Very simple plural handling: "dogs" -> "dog", but keep "class".
-        if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
-            word = word[:-1]
         words.add(word)
     return words
 
 
-def relevant_memories(query_text, limit=config.MAX_INJECTED_MEMORIES):
-    """Return saved memories that share useful keywords with the query."""
-    query_words = _keywords(query_text)
-    if not query_words:
+def _synonyms_for(word):
+    """Return the set of related words (including `word`) from synonym groups."""
+    out = {word}
+    for group in _SYNONYM_GROUPS:
+        if word in group:
+            for member in group:
+                out.add(_stem(member))
+    return out
+
+
+def _edit_distance_within(a, b, max_dist):
+    """True if Levenshtein edit distance between a and b is <= max_dist."""
+    if abs(len(a) - len(b)) > max_dist:
+        return False
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i] + [0] * len(b)
+        row_min = cur[0]
+        for j, cb in enumerate(b, 1):
+            val = min(
+                prev[j] + 1,
+                cur[j - 1] + 1,
+                prev[j - 1] + (0 if ca == cb else 1),
+            )
+            cur[j] = val
+            if val < row_min:
+                row_min = val
+        if row_min > max_dist:
+            return False
+        prev = cur
+    return prev[-1] <= max_dist
+
+
+def _fuzzy_close(a, b):
+    """Tolerate small typos like 'qwicc'/'qwiic' or 'conectors'/'connectors'."""
+    if len(a) < 4 or len(b) < 4 or a[0] != b[0]:
+        return False
+    max_dist = 1 if max(len(a), len(b)) <= 6 else 2
+    return _edit_distance_within(a, b, max_dist)
+
+
+_RECALL_QUERY_RE = re.compile(
+    r"\b(?:remember|remeber|recall|memories|memory|forgot|"
+    r"what do you know about|what did i (?:tell|say)|did i (?:tell|say)|"
+    r"do you know (?:my|what|who)|what you (?:know|remember))\b",
+    re.IGNORECASE,
+)
+
+
+def is_recall_query(text):
+    """Return True when the user is explicitly asking Nova to recall memories."""
+    return bool(_RECALL_QUERY_RE.search(str(text or "")))
+
+
+def _is_noise_memory(text):
+    """Skip stored non-facts (bare greetings, 'lol'/'exactly', commands)."""
+    s = str(text or "").strip()
+    if not s:
+        return True
+    if _SOCIAL_WORD_RE.match(s):
+        return True
+    if _GREETING_ONLY_RE.match(s) and len(s.split()) <= 3:
+        return True
+    if _COMMAND_START_RE.match(s):
+        return True
+    return False
+
+
+_CATEGORY_TIE_PRIORITY = {
+    "personal": 3,
+    "preferences": 3,
+    "routine": 2,
+    "general": 1,
+    "short_term": 0,
+}
+
+
+def _score_memory(text, query_words):
+    """Score how well one memory matches the query's topic words.
+
+    Exact/stem match = 3 points, fuzzy typo match (5+ letters) or synonym = 2,
+    short fuzzy match = 1. Each query word counts at most once.
+    """
+    mem_words = _keywords(text)
+    if not mem_words or not query_words:
+        return 0
+    total = 0
+    for qw in query_words:
+        if qw in mem_words:
+            total += 3
+            continue
+        if any(_fuzzy_close(qw, mw) for mw in mem_words):
+            total += 2 if len(qw) >= 5 else 1
+            continue
+        syn = _synonyms_for(qw)
+        if syn & mem_words:
+            total += 2
+    return total
+
+
+def relevant_memories(
+    query_text, limit=config.MAX_INJECTED_MEMORIES, include_recent=True
+):
+    """Pull memories relevant to `query_text` for Nova's chat context.
+
+    Matching handles typos (fuzzy word match), related words (synonyms), and
+    explicit recall questions ("what do you remember about..."). When a normal
+    message has few keyword matches and `include_recent=True`, up to 3 recent
+    general/lasting memories are included as gentle background context.
+    Pass `include_recent=False` for pure search (`find_memories`).
+    """
+    limit = max(0, int(limit))
+    if limit == 0:
         return []
+    query_words = _keywords(query_text)
+    recall_intent = is_recall_query(query_text)
     with _lock:
         memories = [dict(m) for m in _memories]
+
     scored = []
-    for memory in memories:
-        overlap = query_words & _keywords(memory["text"])
-        if overlap:
-            category = memory.get("category") or config.DEFAULT_MEMORY_CATEGORY
-            scored.append((len(overlap), memory["created"], category, memory["text"]))
-    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    return [
+    for m in memories:
+        if _is_noise_memory(m["text"]):
+            continue
+        category = m.get("category") or config.DEFAULT_MEMORY_CATEGORY
+        raw_score = _score_memory(m["text"], query_words)
+        # Normal chat wants at least one solid/fuzzy/synonym match (score >= 2)
+        # so random short-letter coincidences don't pull unrelated memories.
+        # Explicit recall questions accept even a light single match.
+        score = raw_score if (raw_score >= 2 or (recall_intent and raw_score >= 1)) else 0
+        if score <= 0:
+            continue
+        cat_prio = _CATEGORY_TIE_PRIORITY.get(category, 1)
+        if recall_intent and category != "short_term":
+            cat_prio += 3
+        scored.append(
+            (score, cat_prio, str(m.get("created") or ""), m["text"], category)
+        )
+    scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    results = [
         {"text": text, "category": category}
-        for _, _, category, text in scored[:limit]
+        for _, _, _, text, category in scored[:limit]
     ]
+
+    if include_recent and len(results) < limit:
+        # In normal chat top up to a small floor (3); for explicit recall
+        # questions fill all slots so Nova always has real memories to answer from.
+        target = limit if recall_intent else min(3, limit)
+        chosen = {r["text"].casefold() for r in results}
+        for preferred_cat in (
+            "general",
+            "personal",
+            "preferences",
+            "routine",
+            "short_term",
+        ):
+            for m in reversed(memories):
+                if len(results) >= target:
+                    break
+                cat = m.get("category") or config.DEFAULT_MEMORY_CATEGORY
+                if cat != preferred_cat or _is_noise_memory(m["text"]):
+                    continue
+                if m["text"].casefold() in chosen:
+                    continue
+                results.append({"text": m["text"], "category": cat})
+                chosen.add(m["text"].casefold())
+            if len(results) >= target:
+                break
+    return results
 
 
 # Matches explicit requests like "remember my name is Tyler" or
@@ -638,6 +849,14 @@ def save_heuristic_memory(user_text):
     return False
 
 
+def _is_valid_tagged_fact(fact):
+    """Model [REMEMBER: ...] tags sometimes contain reactions or commands."""
+    cleaned = clean_memory_text(fact)
+    if not cleaned or len(cleaned.split()) < 2:
+        return False
+    return not _is_skippable_message(cleaned)
+
+
 def process_turn_memories(user_text, recent_messages, tagged_facts=()):
     """Auto-classify memories from one completed chat turn."""
     try:
@@ -646,15 +865,18 @@ def process_turn_memories(user_text, recent_messages, tagged_facts=()):
             add_memory(decision["text"], decision["category"])
 
         # Nova can also emit hidden [REMEMBER: ...] facts in its reply. Save
-        # those too, but skip a duplicate of what the user message already saved.
+        # those too, but skip a duplicate of what the user message already saved
+        # and skip junk tags like [REMEMBER: exactly] or commands.
         for fact in tagged_facts:
+            if not _is_valid_tagged_fact(fact):
+                continue
             if (
                 decision
                 and decision["save"]
                 and decision["text"].casefold() == fact.casefold()
             ):
                 continue
-            add_memory(fact, classify_memory_category(fact))
+            add_memory(clean_memory_text(fact), classify_memory_category(fact))
     except Exception as exc:
         # Memory errors should never crash the chat request.
         print(f"Warning: memory processing failed: {exc}")
@@ -681,12 +903,12 @@ def filter_reply_chunk(buffer, delta="", flush=False, on_fact=None):
             break
         # group(1) with .*? captures the text inside the brackets.
         fact = match.group(1).strip()
-        if fact:
+        if fact and _is_valid_tagged_fact(fact):
             if on_fact is not None:
                 # Caller (backend) collects the fact for later processing.
                 on_fact(fact)
             else:
-                add_memory(fact, guess_memory_category(fact))
+                add_memory(clean_memory_text(fact), classify_memory_category(fact))
         # Cut the tag out of the text shown to the user.
         buffer = buffer[: match.start()] + buffer[match.end() :]
 

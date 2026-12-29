@@ -28,6 +28,7 @@ STATIC_DIR = config.STATIC_DIR
 #   POST /api/voice/transcribe-> transcribe a browser-recorded base64 WAV clip
 #   POST /api/voice/stop      -> stop Nova speech immediately (mic pressed)
 #   GET  /api/voice/mic       -> microphone devices and STT status
+#   POST /api/voice/mic       -> select PC mic / report browser mic recording
 #   POST /api/voice/speak     -> speak text aloud with Piper
 #   GET  /api/camera/status   -> camera status (OpenCV installed, open, index)
 #   POST /api/camera/capture  -> capture with PC webcam (in RAM unless save:true)
@@ -177,6 +178,8 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_transcribe(data)
         elif route == "/api/voice/stop":
             self.handle_voice_stop(data)
+        elif route == "/api/voice/mic":
+            self.handle_mic_configure(data)
         elif route == "/api/camera/capture":
             self.handle_camera_capture(data)
         elif route == "/api/camera/save":
@@ -277,6 +280,14 @@ class Handler(BaseHTTPRequestHandler):
         max_seconds = max(2, min(60, max_seconds))
         vad = data.get("vad", True)
         device = data.get("device")
+        try:
+            silence_seconds = float(data.get("silence_seconds", 1.2))
+        except (TypeError, ValueError):
+            silence_seconds = 1.2
+        try:
+            start_timeout = float(data.get("start_timeout", 8))
+        except (TypeError, ValueError):
+            start_timeout = 8.0
 
         import server
 
@@ -287,9 +298,14 @@ class Handler(BaseHTTPRequestHandler):
                 device=device,
                 vad=bool(vad),
                 max_seconds=max_seconds,
+                silence_seconds=silence_seconds,
+                start_timeout=start_timeout,
             )
         except Exception as exc:
             message = str(exc)
+            if "cancelled" in message.lower():
+                self.send_json({"ok": True, "text": "", "empty": True, "cancelled": True})
+                return
             status = 409 if "already recording" in message.lower() else 503
             self.send_json({"error": f"Voice input failed: {message}"}, status)
             return
@@ -322,6 +338,7 @@ class Handler(BaseHTTPRequestHandler):
 
         import server
 
+        server._Mic_mark_pressed()
         tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
         tmp_path = tmp.name
         try:
@@ -356,6 +373,30 @@ class Handler(BaseHTTPRequestHandler):
 
         self.send_json({"ok": True, **server.Whisper_mic_status()})
 
+    def handle_mic_configure(self, data):
+        """Select a PC microphone or report browser mic recording state."""
+        import server
+        from . import stt
+
+        if "device" in data:
+            try:
+                stt.set_mic_device(data.get("device"))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, 400)
+                return
+        if "recording" in data:
+            active = bool(data.get("recording"))
+            stt.set_browser_mic_active(active)
+            if active:
+                # User started talking: stop any Nova speech immediately so
+                # it neither talks over the user nor gets recorded by the mic.
+                server.Piper_stop_speaking()
+        if data.get("cancel"):
+            stt.cancel_recording()
+            stt.set_browser_mic_active(False)
+            server.Piper_stop_speaking()
+        self.send_json({"ok": True, **stt.Whisper_mic_status()})
+
     def handle_speak(self, data):
         """Speak text through the robot speakers using Piper."""
         text = str(data.get("text", "")).strip()
@@ -364,6 +405,12 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         import server
+        from . import stt
+
+        if stt.is_mic_active() and not data.get("force"):
+            # Never talk over an active microphone recording.
+            self.send_json({"ok": True, "skipped": True, "reason": "mic active"})
+            return
 
         try:
             server.Piper_speak(text)

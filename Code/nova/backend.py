@@ -292,10 +292,14 @@ def compose_user_message(text):
             f"{m['text']}"
             for m in memories
         )
-        prefix = (
-            "[Saved memories about the user (use naturally when relevant):\n"
-            f"{lines}]\n"
-        )
+        if memory.is_recall_query(text):
+            header = (
+                "Saved memories (the user is asking what you remember; "
+                "answer from these facts, or say if none match):"
+            )
+        else:
+            header = "Saved memories about the user (use naturally when relevant):"
+        prefix = f"[{header}\n{lines}]\n"
     return f"{prefix}{mood_line}\n\n{text}"
 
 

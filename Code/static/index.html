@@ -42,6 +42,24 @@
       <div id="messages" class="messages" aria-live="polite"></div>
     </main>
 
+    <div class="mic-bar hidden" id="micBar" role="status" aria-live="polite">
+      <div class="mic-bar-left">
+        <span class="mic-indicator" id="micIndicator" aria-hidden="true"></span>
+        <span class="mic-status" id="micStatusText">LISTENING...</span>
+        <div class="mic-meter" aria-hidden="true">
+          <div class="mic-meter-fill" id="micMeterFill"></div>
+        </div>
+      </div>
+      <div class="mic-bar-right">
+        <select id="micSourceSelect" class="memory-category-select mic-source-select" title="Microphone input source (auto uses browser mic when available, otherwise PC mic)">
+          <option value="auto">MIC: AUTO</option>
+          <option value="browser">MIC: BROWSER</option>
+          <option value="pc">MIC: PC DEFAULT</option>
+        </select>
+        <button class="btn ghost mic-cancel-btn" id="micCancelBtn" type="button" title="Cancel recording without sending (Esc)">CANCEL</button>
+      </div>
+    </div>
+
     <footer class="input-bar">
       <div class="input-wrap">
         <span class="prompt-caret" aria-hidden="true">&gt;</span>
@@ -57,7 +75,7 @@
           spellcheck="true"
         ></textarea>
       </div>
-      <button class="btn ghost" id="micBtn" type="button" title="Talk to Nova using the microphone">
+      <button class="btn ghost" id="micBtn" type="button" title="Talk to Nova: click MIC, speak, then click STOP or pause to send">
         MIC
       </button>
       <button class="btn ghost" id="camBtn" type="button" title="Take a photo with your camera">
