@@ -8,15 +8,19 @@ needed.
 
 - [Release notes](./RELEASE_NOTES.md)
 - [Full library documentation](./DOCUMENTATION.md)
+- [Research notes](./RESEARCH_NOTES.md)
 
 ## Features
 
 - **Local chat** with `gemma4:e4b-it-qat`, streamed as it is generated (`think: False`)
 - **Sci-fi web interface** with mood indicator, voice controls, and memory viewer
 - **Automatic memories** in five categories with a rolling 10-entry short-term store
-- **Persistent mood** from `-5` (mad) to `+5` (happy) that shapes Nova's tone
-- **Voice input** with Whisper speech-to-text and a MIC button
-- **Voice output** with Piper text-to-speech and a VOICE toggle
+- **Persistent mood** from `-5` (mad) to `+5` (happy) that shapes Nova's tone,
+  with fast keyword updates plus background model sentiment classification
+- **Voice input** with Whisper speech-to-text and a MIC button, including
+  Windows MCI recording and silence detection
+- **Voice output** with Piper text-to-speech and a VOICE toggle; mood tags and
+  markdown are cleaned before speech
 - **Editable system prompt** stored in a plain text file
 - **Plug-in modules** discovered and started automatically
 - **Arduino-style Python library** in `Code/server.py`
@@ -32,7 +36,8 @@ needed.
   ```
 
 - A Piper voice model at `voices/glados/glados_piper_medium.onnx` (or point
-  `NOVA_VOICE` at another `.onnx` file)
+  `NOVA_VOICE` at another `.onnx` file). Voice models are ignored by git via
+  `voices/`, `*.onnx`, and `*.onnx.json` in `.gitignore`.
 - A microphone and speakers for voice features (optional)
 - `ffmpeg` on `PATH` only if you want to transcribe non-WAV audio files
 
@@ -95,7 +100,7 @@ Set environment variables in PowerShell before starting Nova:
 | Variable | Default | Description |
 | --- | --- | --- |
 | `NOVA_MODEL` | `gemma4:e4b-it-qat` | Main Ollama chat model |
-| `NOVA_DECISION_MODEL` | `qwen3.5:0.8b` | Small model used to classify ambiguous memories |
+| `NOVA_DECISION_MODEL` | `qwen3.5:0.8b` | Small model used to classify ambiguous memories and mood changes |
 | `NOVA_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN access) |
 | `NOVA_PORT` | `8765` | Web server port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
@@ -138,8 +143,13 @@ Long-term memories are stored in `Code/memories.json` across five categories:
 
 Clear facts (explicit `remember that ...` requests, personal details,
 preferences, routines, tasks, and greetings) are saved immediately with keyword
-classification. Ambiguous messages are reviewed by the decision model
-(`qwen3.5:0.8b`). Legacy `[REMEMBER: ...]` tags are also supported.
+classification. Questions, direct commands/requests ("write a poem..."), pure
+reactions ("that was really good", "exactly", "lol"), score-only messages
+("10/10"), and insults are skipped. Ambiguous messages are reviewed by the
+decision model (`qwen3.5:0.8b`) in the background, and its category is only
+accepted when the text has matching keyword evidence; otherwise the memory
+falls back to `general`. This keeps ambiguous entries out of `personal`. Legacy
+`[REMEMBER: ...]` tags are also supported.
 
 Short-term memory keeps a rolling maximum of **10** entries; adding an 11th
 removes the oldest. Before each chat request, up to 6 memories whose keywords
@@ -150,19 +160,27 @@ category.
 
 Nova has a persistent mood from `-5` (mad) to `+5` (happy), stored in
 `Code/mood.json`. A fast sentiment check updates the mood by `-2` to `+2` on
-each user message, clamps it to `-5..+5`, and saves it. The current mood appears
-in the interface and is included in the next chat request so Nova's tone follows
-it. Starting a new session keeps the mood. You can also set or nudge it manually
-with `POST /api/mood` using `{"mood": 0}` or `{"delta": 1}`.
+each user message, clamps it to `-5..+5`, and saves it. When the keyword check
+finds no sentiment, the decision model (`qwen3.5:0.8b`) classifies the message
+in the background; the UI polls `/api/mood` until pending updates finish. The
+current mood appears in the interface and is included in each chat request as a
+bracketed line so Nova's tone follows it. Nova can describe its mood naturally
+when asked, without reading out the bracketed number/label verbatim. Starting a
+new session keeps the mood. You can also set or nudge it manually with
+`POST /api/mood` using `{"mood": 0}` or `{"delta": 1}`.
 
 ## Voice
 
 - **Speech-to-text** uses faster-whisper. Microphone recordings use the built-in
-  Windows MCI API at 16 kHz mono into `Code/recordings/recording.wav`; non-WAV
-  files are converted with `ffmpeg` if installed. The first run downloads the
-  Whisper model.
+  Windows MCI API at 16 kHz mono 16-bit PCM into
+  `Code/recordings/recording.wav`; non-WAV files are converted with `ffmpeg` if
+  installed. The first run downloads the Whisper model. Recordings that capture
+  only silence (peak sample below `0.001`) raise a clear error instead of being
+  sent to Whisper.
 - **Text-to-speech** uses Piper with the configured voice file and plays WAV
-  audio through the built-in Windows `winsound` player.
+  audio through the built-in Windows `winsound` player. Mood tags and markdown
+  characters are stripped before synthesis, and Piper writes the WAV header at
+  its real sample rate (for example 22050 Hz mono 16-bit).
 
 From the web interface, use **MIC** and **VOICE: ON/OFF**. From Python:
 
@@ -242,8 +260,9 @@ Code/
   memories.json
   mood.json
 DOCUMENTATION.md           full library reference
+RESEARCH_NOTES.md          troubleshooting findings and design notes
 RELEASE_NOTES.md           release summary
-voices/                    local Piper voice models (not committed)
+voices/                    local Piper voice models (ignored by git)
 ```
 
 ## HTTP API
@@ -279,8 +298,22 @@ Runnable scripts live in `Code/examples/`:
 - **Piper voice file not found** — put the `.onnx` file (and its `.onnx.json`)
   at `voices/glados/glados_piper_medium.onnx`, or set `NOVA_VOICE` to the full
   path of your voice file.
-- **Microphone not working** — check Windows microphone privacy settings and
-  make sure the default recording device is enabled.
+- **Microphone not working / "captured only silence"** — in Windows Settings
+  allow microphone access for desktop apps, choose the correct default input
+  device under **Sound → Input**, unmute/raise its level, check hardware mute
+  switches, and test in Windows Voice Recorder. MCI can record from the device
+  while the signal is still silent (as happened on the development PC's AMD
+  Microphone Array); try another microphone if needed.
+- **Piper sounds glitchy or reads symbols** — mood tags and markdown are already
+  stripped before synthesis. Confirm the `.onnx` voice has its matching
+  `.onnx.json` next to it and test with `server.Piper_save(..., play=False)`.
+- **Mood does not change** — subtle sentiment is classified in the background;
+  make sure Ollama is running and `qwen3.5:0.8b` is pulled. Neutral messages and
+  questions intentionally leave mood unchanged. Nova may mention its mood
+  naturally when asked; check `Code/prompts/system_prompt.txt` if it refuses.
+- **Decision model returns empty JSON** — reasoning-capable models like
+  `qwen3.5` need `think=False` (already set in `Code/nova/ollama.py`). A hard
+  kill also bypasses model unloading; run `ollama stop qwen3.5:0.8b` manually.
 - **Model reloads between messages** — check `NOVA_KEEP_ALIVE` / `OLLAMA_KEEP_ALIVE`
   and confirm Ollama is running; see [Model memory behavior](#model-memory-behavior).
 - **Whisper first run is slow** — the model downloads once and is then cached;

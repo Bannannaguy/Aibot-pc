@@ -14,6 +14,9 @@ functions say which tool they control:
 Shorter aliases (`chat`, `stream_chat`, `speak`, `listen`, `transcribe`, etc.)
 are also provided for compatibility.
 
+For troubleshooting findings and design decisions from the voice, memory, and
+mood fixes, see [`RESEARCH_NOTES.md`](./RESEARCH_NOTES.md).
+
 ---
 
 ## Quick Start
@@ -118,7 +121,11 @@ parts that `server.py` uses.
   send `{"think": False, "stream": True, "keep_alive": config.KEEP_ALIVE, ...}`,
   so reasoning output is suppressed and only the reply text is streamed.
 - **Decision model:** `qwen3.5:0.8b` (`NOVA_DECISION_MODEL`) classifies
-  ambiguous memories and computes mood changes in the background.
+  ambiguous memories and computes subtle mood changes in the background.
+  Decision-model calls use `format="json"` and `think=False`. Disabling thinking
+  is important for reasoning-capable models like `qwen3.5`: otherwise the model
+  puts chain-of-thought in a separate `thinking` field and leaves the JSON
+  `content` empty.
 - **Staying loaded:** `NOVA_KEEP_ALIVE` defaults to `-1` (sent as a JSON number,
   meaning "keep loaded forever"). Nova sends this on every request, which
   overrides Ollama's server-wide `OLLAMA_KEEP_ALIVE` even if it is set to `0s`.
@@ -218,6 +225,25 @@ history = server.get_history()
 Memories have five categories: `short_term`, `personal`, `preferences`,
 `routine`, and `general`. Short-term memories keep the newest 10 entries.
 
+Classification runs in two stages:
+
+1. **Fast deterministic rules** handle obvious cases instantly. Explicit
+   `remember ...` requests, personal details, preferences, routines, and
+   short-term plans are saved with keyword-based categories. Questions, direct
+   commands/requests (such as "write a poem...", "draw...", "tell me..."), pure
+   reactions ("that was really good", "exactly", "lol"), score-only messages
+   ("10/10"), and insults are skipped so they do not become junk memories.
+2. **Decision model fallback** reviews only remaining ambiguous messages in the
+   background. A category returned by the model is trusted only when the text
+   has matching keyword evidence for that category; otherwise it falls back to
+   `general`. This prevents ambiguous memories from being dumped into
+   `personal`, and keyword signals always take priority.
+
+Examples: "my name is Tyler" and "i have two brothers" become `personal`, "i
+like tea" becomes `preferences`, "i go to the gym every morning" becomes
+`routine`, and "i would like pizza tonight" becomes `short_term`. Messages like
+"write a poem about sonic" are not saved.
+
 #### `server.remember(text, category=None)`
 
 Saves a memory. If `category` is omitted, Nova chooses one automatically.
@@ -258,7 +284,16 @@ matches = server.find_memories("espresso")
 ### Mood
 
 Mood is a whole number from **-5** (mad) to **+5** (happy) and is saved in
-`Code/mood.json`. Clear insults and praise change it automatically during chat.
+`Code/mood.json`. Clear insults and praise change it automatically during chat
+using fast keyword rules (`-2..+2` per message, clamped to `-5..+5`). Score-style
+praise like `10/10` or `100/100` counts as strong praise.
+
+If the keyword rules return no change, Nova asks the decision model in the
+background to classify the message as positive, negative, or neutral and adjusts
+mood when appropriate. Background jobs increment `pending_updates`; the web page
+polls `/api/mood` until the update finishes. Each chat request includes a
+bracketed current-mood line, and the system prompt lets Nova describe its mood
+naturally when asked while avoiding reading the bracketed number/label verbatim.
 
 #### `server.get_mood()`
 
@@ -305,6 +340,12 @@ and pending memory jobs.
 ---
 
 ### Piper (text-to-speech)
+
+Before synthesis, `clean_text_for_speech()` strips mood tags (such as `[+2/5]` or
+bracketed mood labels) and markdown formatting characters (`*`, `_`, `#`,
+backticks, `~`) so Piper does not pronounce them. WAV headers are written by
+Piper at the voice's real sample rate (commonly 22050 Hz mono 16-bit); Nova does
+not hardcode a sample rate.
 
 #### `server.Piper_start()`
 
@@ -365,6 +406,13 @@ server.Whisper_start()
 Records from the default Windows microphone into a 16 kHz mono 16-bit WAV file
 using the built-in Windows MCI API (`winmm.dll`). No extra Python audio package
 is required.
+
+The recorder opens a unique MCI alias per recording, requests the complete PCM
+format (`bitspersample 16 samplespersec 16000 channels 1 bytespersec 32000
+alignment 2`), removes any old output file, and saves with a double-quoted
+absolute path. After saving it checks the WAV for sound: if the peak sample is
+below `0.001`, it raises a clear "microphone captured only silence" error
+instead of transcribing silence.
 
 With no `output_path`, it saves to `Code/recordings/recording.wav` and returns
 the path.
@@ -487,7 +535,7 @@ Set environment variables before starting Nova:
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `NOVA_MODEL` | `gemma4:e4b-it-qat` | Main Ollama chat model |
-| `NOVA_DECISION_MODEL` | `qwen3.5:0.8b` | Small model for ambiguous memories |
+| `NOVA_DECISION_MODEL` | `qwen3.5:0.8b` | Small model for ambiguous memories and mood classification |
 | `NOVA_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN) |
 | `NOVA_PORT` | `8765` | Web server port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
@@ -502,6 +550,10 @@ and duration strings (`"5m"`, `"24h"`) as strings, matching Ollama's API.
 Setting `NOVA_KEEP_ALIVE=0` unloads models after each request; leave it at `-1`
 to keep them resident. Legacy `AIBOT_MODEL`, `AIBOT_HOST`, and `AIBOT_PORT`
 variables are still accepted.
+
+Large Piper voice model files are intentionally ignored by git. `.gitignore`
+covers `voices/`, `*.onnx`, and `*.onnx.json`; keep local voices in `voices/` or
+set `NOVA_VOICE` to a path outside version control.
 
 Example (PowerShell):
 
@@ -608,15 +660,67 @@ Run one from the project folder:
 Set `NOVA_VOICE` to the full path of your `.onnx` voice file (with its matching
 `.onnx.json`), or put it at `voices/glados/glados_piper_medium.onnx`.
 
-**Microphone not working**
-Check Windows microphone privacy/settings and make sure the default recording
-device is selected and enabled. Nova records through the Windows MCI API
-(`winmm.dll`).
+**Piper sounds glitchy or reads symbols aloud**
+Mood tags and markdown characters are stripped before synthesis. If speech still
+sounds wrong, verify the `.onnx` file has its matching `.onnx.json` beside it
+and try saving a test WAV with `server.Piper_save("Testing one two three", "test.wav", play=False)`.
+Piper writes the WAV header at its own sample rate, so avoid converting it with
+a tool that forces a mismatched rate.
+
+**Microphone not working / "captured only silence"**
+Nova records through the Windows MCI API (`winmm.dll`). If recording fails:
+
+- Open Windows **Settings → Privacy & security → Microphone** and allow desktop
+  apps to access the microphone.
+- Open **Sound settings → Input**, select the correct input device as the
+  default, unmute it, and raise its input level.
+- Check hardware mute buttons/switches and test the mic in Windows Voice
+  Recorder.
+- Try a different microphone if the device reports success but samples are
+  essentially flat. On some systems (including the development PC's AMD
+  Microphone Array), Windows exposed the device and MCI recording technically
+  succeeded while the captured signal was still near-silent.
+- MCI can reject unsupported combinations with errors 328/322. Nova requests
+  the full 16 kHz mono 16-bit PCM format fields; some microphones prefer stereo
+  or a different rate, which would require changing the recording format and
+  resampling before Whisper.
+- The silence threshold is a peak sample value below `0.001`; a quiet mic that
+  is working but very low can trigger it, so raise Windows input gain first.
 
 **Model unloads between messages**
 Check `NOVA_KEEP_ALIVE`. Nova sends `-1` by default to override Ollama's
 `OLLAMA_KEEP_ALIVE`. If Ollama was killed or restarted, run `server.Ollama_start()`
 again.
+
+**Mood does not change after a message**
+Fast keyword changes apply immediately. Subtle messages (for example "you are my
+favorite robot") are classified in a background job; the web UI polls
+`/api/mood` while `pending_updates > 0`. If nothing changes, confirm Ollama is
+running and the decision model is installed (`ollama pull qwen3.5:0.8b`). Check
+that the message is not neutral or a question, which intentionally leaves mood
+unchanged.
+
+**Nova will not mention its mood**
+The system prompt controls this. The default prompt allows Nova to describe how
+it feels naturally in character when asked, without reading the bracketed
+number/label verbatim. If you edited `Code/prompts/system_prompt.txt`, make sure
+it does not forbid mentioning mood; restart Nova or re-save the prompt in the UI.
+
+**Decision model returns empty or invalid JSON**
+`qwen3.5` is reasoning-capable and may put its reasoning in a separate `thinking`
+field. Nova's `ask_json_model()` passes `think=False` so JSON appears in
+`content`. If you write a custom Ollama call, include `think=False` and
+`format="json"` for decision-model requests. You can also reset the model with
+`ollama pull qwen3.5:0.8b` if a download was interrupted.
+
+**Memories are missing or saved in the wrong category**
+Clear facts save immediately through keyword rules; ambiguous messages go to the
+decision model in the background. Commands ("write a poem..."), questions,
+reactions ("that was really good"), score-only messages ("10/10"), and insults
+are intentionally skipped. A model-provided category is only accepted when the
+text has matching keyword evidence; otherwise it falls back to `general`. To
+force a category, add the memory in the UI or call
+`server.remember("...", "personal")`.
 
 **Models still loaded after Nova was force-closed**
 A hard kill (Task Manager *End task*) bypasses Python's exit cleanup. Unload
