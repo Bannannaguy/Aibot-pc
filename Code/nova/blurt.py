@@ -15,17 +15,17 @@ import threading
 import time
 
 from . import backend, camera, config, mood, ollama, stt, tts
-
+# Varied triggers so every blurt feels different, not a repeated catchphrase.
 # Varied triggers so every blurt feels different, not a repeated catchphrase.
 TEXT_TRIGGERS = (
-    "Make a short, dry, spontaneous observation about being in a workshop.",
-    "Comment on a random tool, gadget, or hypothetical invention you have opinions about.",
-    "Ask the user one short playful question about what they are working on or thinking about.",
+    "Make a short, dry, spontaneous observation about hanging out in a workshop.",
+    "Declare a playful, dramatic grudge against an everyday machine like the coffee machine, a printer, or a noisy fan.",
+    "Ask the user one short, playful question about what they are building or thinking about.",
     "Say something slightly sarcastic or funny about sitting idle with nothing to do.",
-    "Share a random quirky thought or strong preference you have right now.",
-    "Give a brief, offbeat bit of encouragement or a playful tease about today's projects.",
-    "Make a deadpan remark about life as a local AI running on this PC.",
+    "Give a brief, offbeat bit of encouragement about today's projects.",
+    "Make a deadpan remark about being a software buddy living on this computer, without inventing details about the PC hardware.",
     "Invent a quick, silly one-sentence theory about what the user might be up to.",
+    "Make a dry, witty remark comparing yourself to a simple household or shop machine.",
 )
 
 CAMERA_PROMPT = (
