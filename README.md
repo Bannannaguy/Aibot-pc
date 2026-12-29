@@ -28,7 +28,7 @@ needed.
 
   ```powershell
   ollama pull gemma4:e4b-it-qat
-  ollama pull qwen2.5:0.5b
+  ollama pull qwen3.5:0.8b
   ```
 
 - A Piper voice model at `voices/glados/glados_piper_medium.onnx` (or point
@@ -79,7 +79,7 @@ from Ollama's RAM on exit so your memory is freed.
 ### Model memory behavior
 
 - While Nova is running, every request sends `keep_alive: -1` (configurable via
-  `NOVA_KEEP_ALIVE`), so `gemma4:e4b-it-qat` and `qwen2.5:0.5b` stay loaded in
+  `NOVA_KEEP_ALIVE`), so `gemma4:e4b-it-qat` and `qwen3.5:0.8b` stay loaded in
   RAM and replies do not wait for a model reload.
 - This per-request setting overrides Ollama's own `OLLAMA_KEEP_ALIVE` (for
   example `0s` set in the shell or on the Ollama server).
@@ -95,7 +95,7 @@ Set environment variables in PowerShell before starting Nova:
 | Variable | Default | Description |
 | --- | --- | --- |
 | `NOVA_MODEL` | `gemma4:e4b-it-qat` | Main Ollama chat model |
-| `NOVA_DECISION_MODEL` | `qwen2.5:0.5b` | Small model used to classify ambiguous memories |
+| `NOVA_DECISION_MODEL` | `qwen3.5:0.8b` | Small model used to classify ambiguous memories |
 | `NOVA_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN access) |
 | `NOVA_PORT` | `8765` | Web server port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
@@ -139,7 +139,7 @@ Long-term memories are stored in `Code/memories.json` across five categories:
 Clear facts (explicit `remember that ...` requests, personal details,
 preferences, routines, tasks, and greetings) are saved immediately with keyword
 classification. Ambiguous messages are reviewed by the decision model
-(`qwen2.5:0.5b`). Legacy `[REMEMBER: ...]` tags are also supported.
+(`qwen3.5:0.8b`). Legacy `[REMEMBER: ...]` tags are also supported.
 
 Short-term memory keeps a rolling maximum of **10** entries; adding an 11th
 removes the oldest. Before each chat request, up to 6 memories whose keywords
@@ -286,6 +286,6 @@ Runnable scripts live in `Code/examples/`:
 - **Whisper first run is slow** — the model downloads once and is then cached;
   set `$env:NOVA_WHISPER_MODEL="tiny.en"` for a smaller, faster model.
 - **Ollama connection error** — run `ollama pull gemma4:e4b-it-qat` and
-  `ollama pull qwen2.5:0.5b`, and make sure `ollama serve` is running.
+  `ollama pull qwen3.5:0.8b`, and make sure `ollama serve` is running.
 
 More detail is in [`DOCUMENTATION.md`](./DOCUMENTATION.md).

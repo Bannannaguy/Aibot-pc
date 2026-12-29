@@ -6,9 +6,25 @@ import os
 import re
 import threading
 
-from . import config
+from . import config, ollama
 
 MOOD_FILE = config.MOOD_FILE
+
+# Keep this prompt wording in mind: small decision models are sensitive to it.
+MOOD_SYSTEM_PROMPT = (
+    "Classify the user's message sentiment toward the assistant as exactly one word: "
+    "positive, negative, or neutral. Reply with JSON only: {\"sentiment\": \"...\"}.\n"
+    "Examples:\n"
+    "\"thanks\" -> {\"sentiment\": \"positive\"}\n"
+    "\"you are awesome\" -> {\"sentiment\": \"positive\"}\n"
+    "\"you are so cool\" -> {\"sentiment\": \"positive\"}\n"
+    "\"you are my favorite robot\" -> {\"sentiment\": \"positive\"}\n"
+    "\"what time is it?\" -> {\"sentiment\": \"neutral\"}\n"
+    "\"i am going to the store\" -> {\"sentiment\": \"neutral\"}\n"
+    "\"draw a picture of a cat\" -> {\"sentiment\": \"neutral\"}\n"
+    "\"you are stupid\" -> {\"sentiment\": \"negative\"}\n"
+    "\"shut up\" -> {\"sentiment\": \"negative\"}"
+)
 
 # Nova handles web requests in several threads at once. The lock prevents two
 # threads from changing or saving the mood at the same time.
@@ -136,6 +152,9 @@ def heuristic_mood_delta(text):
     """
     # casefold() is a stronger lowercase conversion that also handles accents.
     lower = str(text).casefold()
+    # Explicit score-style praise -> +2.
+    if re.search(r"\b(10|10\.0|100)\s*/\s*(10|100)\b", lower):
+        return 2
     # Strong insults -> -2.
     if re.search(
         r"\b(you are|you're|ur)\s+(useless|stupid|idiot|dumb|worthless|trash|"
@@ -164,4 +183,28 @@ def heuristic_mood_delta(text):
     ):
         return 1
     # Neutral messages do not change mood.
+    return 0
+
+
+def classify_mood_delta(text):
+    """Ask the small decision model how a message should change mood.
+
+    Used when the fast keyword rules do not recognize the sentiment, so
+    natural phrasing like "you're my favorite" still adjusts Nova's mood.
+    Returns an integer in -2..+2 (0 if the model is unavailable or unsure).
+    """
+    text = str(text).strip()
+    if not text:
+        return 0
+    # Plain questions with no obvious praise/insult keywords are neutral.
+    if text.endswith("?") and heuristic_mood_delta(text) == 0:
+        return 0
+    data = ollama.ask_json_model(MOOD_SYSTEM_PROMPT, text[:1000])
+    if not data:
+        return 0
+    sentiment = str(data.get("sentiment", "")).strip().casefold()
+    if sentiment == "positive":
+        return 1
+    if sentiment == "negative":
+        return -1
     return 0

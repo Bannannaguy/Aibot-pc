@@ -211,19 +211,46 @@ def refine_memory_category(text, category):
     return category
 
 
-def resolve_memory_category(text, model_category=None):
-    """Use strong keyword signals first, then the model's category.
-
-    Keywords come first because they are instant and predictable. The model's
-    answer is only used when no keyword clearly matches.
-    """
-    guessed = guess_memory_category(text)
-    if guessed != config.DEFAULT_MEMORY_CATEGORY:
-        return refine_memory_category(text, guessed)
-    category = normalize_category(model_category)
-    if category:
-        return refine_memory_category(text, category)
-    return config.DEFAULT_MEMORY_CATEGORY
+_SHORT_TERM_HINT_RE = re.compile(
+    r"\b(today|tonight|tomorrow|right now|currently|this week|this weekend|"
+    r"remind|reminder|todo|to-do|working on|need to|plan to|planning to|"
+    r"going to|about to)\b",
+    re.IGNORECASE,
+)
+_ROUTINE_HINT_RE = re.compile(
+    r"\b(every|each day|daily|weekly|monthly|usually|routine|schedule|habit|"
+    r"mornings?|evenings?|afternoons?|nights?|weekends?|mondays?|tuesdays?|"
+    r"wednesdays?|thursdays?|fridays?|saturdays?|sundays?)\b",
+    re.IGNORECASE,
+)
+_PREFERENCES_HINT_RE = re.compile(
+    r"\b(?:(?:i|we)\s+(?:really\s+|also\s+|just\s+)?"
+    r"(?:like|love|hate|dislike|enjoy|prefer|preference)s?\b|"
+    r"(?:my|our)\s+(?:favorite|favourite)\b|"
+    r"(?:i'?m|i am|im)\s+allergic\s+to\b)",
+    re.IGNORECASE,
+)
+_PERSONAL_HINT_RE = re.compile(
+    r"\b(?:my name is|i'?m named|i am named|i'?m called|i am called)\b|"
+    r"\b(?:live[sd]? in|i'?m from|i am from|moved to|born in|born on)\b|"
+    r"\b(?:my|our)\s+(?:birthday|age|job|wife|husband|partner|girlfriend|"
+    r"boyfriend|son|daughter|kids?|child|children|dogs?|cats?|pets?|family|"
+    r"brothers?|sisters?|moms?|dads?|mother|father|health|allergy|medication)\b|"
+    r"\b(?:wife|husband|partner|girlfriend|boyfriend|son|daughter|kids?|"
+    r"child|children|dogs?|cats?|pets?|family|brothers?|sisters?|moms?|dads?|"
+    r"mother|father)\b.*\b(?:is|are|was|were|has|have|had)\b|"
+    r"\b(?:i|we)\s+(?:have|had|own)\s+(?:a\s+|an\s+|two\s+|three\s+)?"
+    r"(?:dogs?|cats?|pets?|kids?|child|children|sons?|daughters?|wife|husband|"
+    r"partner|girlfriend|boyfriend|brothers?|sisters?)\b|"
+    r"\b(?:i|we)\s+work(?:s)?\s+(?:at|as|for|in)\b|"
+    r"\b(?:i am|i'?m|im)\s+(?:a|an)\s+(?:nurse|doctor|teacher|engineer|"
+    r"developer|programmer|coder|student|artist|designer|manager|lawyer|chef|"
+    r"mechanic|technician|scientist|musician|writer|accountant|electrician|"
+    r"welder|pilot|driver|veterinarian|dentist|pharmacist|therapist|"
+    r"firefighter|officer|soldier|retired|freelancer|entrepreneur)\b|"
+    r"\byears old\b",
+    re.IGNORECASE,
+)
 
 
 _GREETING_ONLY_RE = re.compile(
@@ -243,34 +270,45 @@ def guess_memory_category(text):
     lower = str(text).casefold()
     if _GREETING_ONLY_RE.match(lower):
         return "short_term"
-    if re.search(
-        r"\b(today|tonight|tomorrow|right now|currently|this week|this weekend|"
-        r"remind|reminder|todo|to-do|working on|need to|plan to|planning to|"
-        r"going to|about to)\b",
-        lower,
-    ):
+    if _SHORT_TERM_HINT_RE.search(lower):
         return "short_term"
-    if re.search(
-        r"\b(every|each day|daily|weekly|monthly|usually|routine|schedule|habit|"
-        r"mornings?|evenings?|afternoons?|nights?|weekends?|mondays?|tuesdays?|"
-        r"wednesdays?|thursdays?|fridays?|saturdays?|sundays?)\b",
-        lower,
-    ):
+    if _ROUTINE_HINT_RE.search(lower):
         return "routine"
-    if re.search(
-        r"\b(like[sd]?|love[sd]?|hate[sd]?|dislike[sd]?|enjoy[sd]?|favorite|"
-        r"favourite|prefer(?:s|red|ence)?|rather|allergic)\b",
-        lower,
-    ):
+    if _PREFERENCES_HINT_RE.search(lower):
         return "preferences"
-    if re.search(
-        r"\b(name is|named|called|live[sd]? in|born|birthday|wife|husband|"
-        r"partner|girlfriend|boyfriend|son|daughter|kids?|child|children|dogs?|"
-        r"cats?|pets?|job|works? at|family|brother|sister|mom|dad|age|years old)\b",
-        lower,
-    ):
+    if _PERSONAL_HINT_RE.search(lower):
         return "personal"
     return config.DEFAULT_MEMORY_CATEGORY
+
+
+_CATEGORY_SIGNAL_RES = {
+    "short_term": _SHORT_TERM_HINT_RE,
+    "routine": _ROUTINE_HINT_RE,
+    "preferences": _PREFERENCES_HINT_RE,
+    "personal": _PERSONAL_HINT_RE,
+}
+
+
+def resolve_memory_category(text, model_category=None):
+    """Use strong keyword signals first, then the model's category.
+
+    Keywords come first because they are instant and predictable. The model's
+    answer is only trusted when the text has some lexical evidence for that
+    category; otherwise it falls back to general. This stops the small model
+    from dumping ambiguous memories into "personal".
+    """
+    guessed = guess_memory_category(text)
+    if guessed != config.DEFAULT_MEMORY_CATEGORY:
+        return refine_memory_category(text, guessed)
+    category = normalize_category(model_category)
+    if category == config.DEFAULT_MEMORY_CATEGORY:
+        return category
+    signal_re = _CATEGORY_SIGNAL_RES.get(category)
+    if signal_re is not None and not signal_re.search(str(text)):
+        return config.DEFAULT_MEMORY_CATEGORY
+    if signal_re is None:
+        return config.DEFAULT_MEMORY_CATEGORY
+    return refine_memory_category(text, category)
 
 
 def heuristic_memory_category(text):
@@ -390,19 +428,21 @@ DECISION_SYSTEM_PROMPT = (
 )
 
 CATEGORY_SYSTEM_PROMPT = (
-    "You classify one saved memory about the user into exactly one category.\n"
-    "- short_term: temporary context, current activity/task, immediate plans, "
-    "reminders, greetings/small talk, one-time things happening today or soon\n"
-    "- personal: identity and personal details (name, age, location, family, "
-    "pets, work, health, background)\n"
-    "- preferences: likes, dislikes, favorites, preferred settings or styles\n"
-    "- routine: recurring habits, schedules, or regular practices (every "
-    "morning, usually, weekly); not one-time activities\n"
-    "- general: any other lasting fact\n"
-    "Rules: words like today, tonight, tomorrow, now, currently, this week, "
-    "or a one-time activity mean short_term, never routine. Words like every, "
-    "daily, weekly, usually, or always mean routine.\n"
-    "Reply with ONLY JSON: {\"category\": \"one of the five category names\"}"
+    "Classify the memory into one category: short_term, personal, preferences, "
+    "routine, or general.\n"
+    "short_term = temporary task, plan, or greeting happening today/soon.\n"
+    "personal = identity details: name, age, location, family, pets, job, health.\n"
+    "preferences = likes, dislikes, favorites.\n"
+    "routine = recurring habits or schedule.\n"
+    "general = any other fact that does not fit the above.\n"
+    "Use general unless the text clearly matches another category.\n"
+    "Reply with JSON only: {\"category\": \"...\"}\n"
+    "Examples:\n"
+    "\"my dog is named Max\" -> {\"category\": \"personal\"}\n"
+    "\"i like pizza\" -> {\"category\": \"preferences\"}\n"
+    "\"i go to the gym every morning\" -> {\"category\": \"routine\"}\n"
+    "\"remind me to buy milk today\" -> {\"category\": \"short_term\"}\n"
+    "\"petg is strong plastic\" -> {\"category\": \"general\"}"
 )
 
 # Messages that are only short acknowledgements; they are not worth saving.
@@ -413,6 +453,36 @@ _SOCIAL_ONLY_RE = re.compile(
 _QUESTION_START_RE = re.compile(
     r"^\s*(what|who|where|when|why|how|which|do|does|did|is|are|was|were|"
     r"can|could|would|should|will|have|has)\b",
+    re.IGNORECASE,
+)
+# Direct requests to Nova (for example "write a poem...") are commands, not
+# facts about the user, so they should never become memories.
+_COMMAND_START_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:write|tell|draw|make|create|show|give|explain|sing|"
+    r"generate|play|open|list|say|describe|compare|translate|summarize|summarise|"
+    r"count|solve|calculate|compute|help|find|search|recommend|suggest|compose|"
+    r"code|build|design|invent)\b",
+    re.IGNORECASE,
+)
+# Short pure reactions ("that was really good", "exactly", "lol") are not
+# lasting facts worth remembering.
+_REACTION_PHRASE_RE = re.compile(
+    r"^\s*(?:(?:that(?:'s| was| is)?|this was|it was)\s+)?"
+    r"(?:(?:really|relly|very|so|super|pretty|absolutely)\s+)?"
+    r"(?:good|great|cool|awesome|amazing|nice|funny|perfect|hilarious|"
+    r"interesting|helpful|trash|terrible|awful|bad|dumb|stupid)"
+    r"\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
+_SOCIAL_WORD_RE = re.compile(
+    r"^\s*(?:exactly|lol|lmao|haha+|hahaha+|wow|whoa|yay|yes|yeah|yep|no|nope|"
+    r"sure|ok|okay|got it|makes sense|sounds good|good to know)\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
+_SCORE_ONLY_RE = re.compile(r"^\s*\d+(?:\.\d+)?\s*/\s*\d+\s*[.!]*\s*$")
+_REQUEST_PHRASE_RE = re.compile(
+    r"\b(?:tell me|show me|write (?:me|a|an)|draw (?:me|a|an)|make (?:me|a|an)|"
+    r"explain|what happens if|what would happen|can you|could you|would you)\b",
     re.IGNORECASE,
 )
 _ASSISTANT_TARGET_RE = re.compile(
@@ -436,9 +506,13 @@ def _is_skippable_message(text):
     stripped = str(text).strip()
     if not stripped or stripped.endswith("?"):
         return True
-    if _QUESTION_START_RE.match(stripped):
+    if _QUESTION_START_RE.match(stripped) or _COMMAND_START_RE.match(stripped):
         return True
     if _SOCIAL_ONLY_RE.match(stripped):
+        return True
+    if _REACTION_PHRASE_RE.match(stripped) or _SOCIAL_WORD_RE.match(stripped):
+        return True
+    if _SCORE_ONLY_RE.match(stripped) or _REQUEST_PHRASE_RE.search(stripped):
         return True
     if _ASSISTANT_TARGET_RE.search(stripped) or _REACTION_ONLY_RE.match(stripped):
         return True

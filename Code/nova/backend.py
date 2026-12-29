@@ -224,6 +224,18 @@ def _run_turn_updates(user_text, recent_messages, tagged_facts):
         _decrement_pending_updates()
 
 
+def _run_mood_update(user_text):
+    """Background job: let the decision model judge subtle mood changes."""
+    try:
+        delta = mood.classify_mood_delta(user_text)
+        if delta:
+            mood.adjust_mood(delta)
+    except Exception as exc:
+        print(f"Warning: mood update failed: {exc}")
+    finally:
+        _decrement_pending_updates()
+
+
 def stream_chat_response(user_text):
     """Yield stream events for one user chat turn.
 
@@ -287,6 +299,16 @@ def stream_chat_response(user_text):
         args=(text, recent_context, tagged_facts),
         daemon=True,
     ).start()
+    # If the fast keyword check did not detect any sentiment, ask the small
+    # decision model in the background so natural praise/insults still move
+    # the mood. The web UI polls while pending_updates > 0.
+    if not mood_delta:
+        _increment_pending_updates()
+        threading.Thread(
+            target=_run_mood_update,
+            args=(text,),
+            daemon=True,
+        ).start()
     yield {"done": True}
 
 

@@ -87,8 +87,8 @@ def _record_audio_windows(output_path, seconds=5):
             raise RuntimeError(f"Microphone recording failed ({command}): {detail}")
         return buffer.value
 
-    alias = "novamic"
-    milliseconds = max(1, int(seconds)) * 1000
+    # A unique alias lets two requests record without stomping on each other.
+    alias = f"novamic{os.getpid()}{threading.get_ident()}"
     try:
         # Open the default wave-audio input device and record.
         mci("open new type waveaudio alias " + alias)
@@ -96,9 +96,17 @@ def _record_audio_windows(output_path, seconds=5):
         mci(f"record {alias}")
         time.sleep(max(1, int(seconds)))
         mci(f"stop {alias}")
-        # Save and close the recording.
-        out = str(output_path).replace("'", "''")
-        mci(f"save {alias} '{out}'")
+        # Save and close the recording. MCI expects double-quoted paths; single
+        # quotes are treated as part of the filename on Windows.
+        out = str(Path(output_path).resolve())
+        # Remove a pre-created empty placeholder so MCI can write cleanly.
+        try:
+            if os.path.exists(out):
+                os.remove(out)
+        except OSError:
+            pass
+        quoted = out.replace('"', "")
+        mci(f'save {alias} "{quoted}"')
         mci(f"close {alias}")
     except Exception:
         # Best-effort cleanup so the device isn't left open.
@@ -108,10 +116,21 @@ def _record_audio_windows(output_path, seconds=5):
             pass
         raise
 
-    # Some MCI configurations may ignore the requested format; verify duration-ish
-    # file exists. Whisper can still read it as long as it's a WAV.
+    # Some MCI configurations may ignore the requested format; verify the file
+    # exists and actually contains sound. Whisper can still read any WAV.
     if not Path(output_path).is_file() or Path(output_path).stat().st_size == 0:
         raise RuntimeError("Microphone recording failed: no audio was captured.")
+    try:
+        samples = _read_wav(output_path)
+        peak = float(abs(samples).max()) if len(samples) else 0.0
+    except Exception:
+        peak = 1.0  # let Whisper report any WAV parsing problem
+    if peak < 0.001:
+        raise RuntimeError(
+            "Microphone captured only silence. Check that the correct input "
+            "device is selected in Windows Sound settings and that it is not "
+            "muted, then try again."
+        )
     return Path(output_path)
 
 

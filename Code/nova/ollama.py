@@ -94,6 +94,10 @@ def ask_json_model(system_prompt, user_prompt):
                 {"role": "user", "content": user_prompt},
             ],
             format="json",
+            # Disable "thinking" output on reasoning-capable decision models
+            # (qwen3.5 puts its reasoning in a separate field and otherwise
+            # leaves the JSON content empty).
+            think=False,
             keep_alive=config.KEEP_ALIVE,
             options=config.DECISION_OPTIONS,
         )

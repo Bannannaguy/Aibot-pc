@@ -1,6 +1,9 @@
 .venv/
 
-voices
+# Piper voice models (large binary files)
+voices/
+*.onnx
+*.onnx.json
 
 Code/memories.json.tmp
 Code/mood.json.tmp

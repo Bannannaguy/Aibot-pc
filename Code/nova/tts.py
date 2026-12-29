@@ -17,6 +17,7 @@ takes a moment and uses memory.
 
 import io
 import os
+import re
 import tempfile
 import threading
 import wave
@@ -68,6 +69,18 @@ def load_voice():
     return _voice
 
 
+def clean_text_for_speech(text):
+    """Remove mood tags and markdown symbols Piper would pronounce weirdly."""
+    cleaned = str(text)
+    # Mood prefixes like [0/5], [+2/5], or [-1/5], and Nova's mood labels.
+    cleaned = re.sub(r"\[\s*[+-]?\d+\s*/\s*\d+\s*\]", " ", cleaned)
+    cleaned = re.sub(r"\[[^\]]*mood[^\]]*\]", " ", cleaned, flags=re.IGNORECASE)
+    # Markdown formatting characters are not speech.
+    cleaned = re.sub(r"[*_#`~]+", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip()
+
+
 def synthesize_to_wav(text, output_path):
     """Turn text into spoken audio and save it as a WAV file.
 
@@ -78,7 +91,7 @@ def synthesize_to_wav(text, output_path):
     Returns:
         Path to the saved WAV file, or None if text was empty.
     """
-    text = str(text).strip()
+    text = clean_text_for_speech(text)
     if not text:
         return None
 
@@ -100,7 +113,7 @@ def synthesize_to_bytes(text):
     Useful if you want to send audio over a network or save it yourself.
     Returns b"" if text is empty.
     """
-    text = str(text).strip()
+    text = clean_text_for_speech(text)
     if not text:
         return b""
 
@@ -139,7 +152,7 @@ def speak(text, output_path=None, play=True):
     Returns:
         Path to the generated WAV file, or None if text was empty.
     """
-    text = str(text).strip()
+    text = clean_text_for_speech(text)
     if not text:
         return None
 

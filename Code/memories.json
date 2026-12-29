@@ -4,6 +4,41 @@
       "text": "hi",
       "category": "short_term",
       "created": "2026-12-28T17:47:12+00:00"
+    },
+    {
+      "text": "hello",
+      "category": "short_term",
+      "created": "2026-12-29T00:43:57+00:00"
+    },
+    {
+      "text": "im going to make you a body",
+      "category": "short_term",
+      "created": "2026-12-29T00:46:18+00:00"
+    },
+    {
+      "text": "qwicc conectors",
+      "category": "general",
+      "created": "2026-12-29T00:57:28+00:00"
+    },
+    {
+      "text": "exactly",
+      "category": "general",
+      "created": "2026-12-29T00:58:05+00:00"
+    },
+    {
+      "text": "you are running on a laptop",
+      "category": "general",
+      "created": "2026-12-29T00:58:54+00:00"
+    },
+    {
+      "text": "that was relly good",
+      "category": "general",
+      "created": "2026-12-29T01:02:07+00:00"
+    },
+    {
+      "text": "write a random poem",
+      "category": "general",
+      "created": "2026-12-29T01:11:05+00:00"
     }
   ]
 }

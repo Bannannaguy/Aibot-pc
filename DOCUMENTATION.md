@@ -26,7 +26,7 @@ py -3 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install httpx ollama piper-tts faster-whisper
 ollama pull gemma4:e4b-it-qat
-ollama pull qwen2.5:0.5b
+ollama pull qwen3.5:0.8b
 ```
 
 Place a Piper voice at `voices/glados/glados_piper_medium.onnx` (or set
@@ -117,7 +117,7 @@ parts that `server.py` uses.
 - **Chat model:** `gemma4:e4b-it-qat` (`NOVA_MODEL`). Streaming chat requests
   send `{"think": False, "stream": True, "keep_alive": config.KEEP_ALIVE, ...}`,
   so reasoning output is suppressed and only the reply text is streamed.
-- **Decision model:** `qwen2.5:0.5b` (`NOVA_DECISION_MODEL`) classifies
+- **Decision model:** `qwen3.5:0.8b` (`NOVA_DECISION_MODEL`) classifies
   ambiguous memories and computes mood changes in the background.
 - **Staying loaded:** `NOVA_KEEP_ALIVE` defaults to `-1` (sent as a JSON number,
   meaning "keep loaded forever"). Nova sends this on every request, which
@@ -487,7 +487,7 @@ Set environment variables before starting Nova:
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `NOVA_MODEL` | `gemma4:e4b-it-qat` | Main Ollama chat model |
-| `NOVA_DECISION_MODEL` | `qwen2.5:0.5b` | Small model for ambiguous memories |
+| `NOVA_DECISION_MODEL` | `qwen3.5:0.8b` | Small model for ambiguous memories |
 | `NOVA_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN) |
 | `NOVA_PORT` | `8765` | Web server port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
@@ -624,7 +624,7 @@ manually:
 
 ```powershell
 ollama stop gemma4:e4b-it-qat
-ollama stop qwen2.5:0.5b
+ollama stop qwen3.5:0.8b
 ```
 
 **Whisper first run is slow**
@@ -640,5 +640,5 @@ Make sure Ollama is running and the models are pulled:
 
 ```powershell
 ollama pull gemma4:e4b-it-qat
-ollama pull qwen2.5:0.5b
+ollama pull qwen3.5:0.8b
 ```
