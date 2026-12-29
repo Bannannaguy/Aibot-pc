@@ -5,6 +5,7 @@ Easy named functions in this file:
     Ollama_stop()   -> unload Nova models from memory (does not stop Ollama)
 """
 
+import atexit
 import json
 import re
 import shutil
@@ -24,6 +25,10 @@ client = ollama.Client(
     host=config.OLLAMA_HOST,
     timeout=httpx.Timeout(300.0, connect=5.0),
 )
+
+# Tracks whether Nova has loaded a model into Ollama during this process, so
+# shutdown only unloads models once (not again for a script that already did).
+_loaded = False
 
 
 def parse_json_object(content):
@@ -70,7 +75,10 @@ def stream_chat(messages):
         "keep_alive": config.KEEP_ALIVE,
         "options": config.MODEL_OPTIONS,
     }
-    for chunk in client.chat(**payload):
+    global _loaded
+    stream = client.chat(**payload)
+    _loaded = True
+    for chunk in stream:
         delta = chunk.get("message", {}).get("content", "")
         if delta:
             yield delta
@@ -92,6 +100,8 @@ def ask_json_model(system_prompt, user_prompt):
     except Exception as exc:
         print(f"Warning: memory decision model failed: {exc}")
         return None
+    global _loaded
+    _loaded = True
     content = response.get("message", {}).get("content", "")
     data = parse_json_object(content)
     if data is None:
@@ -113,6 +123,8 @@ def warm_up_model():
             keep_alive=config.KEEP_ALIVE,
             options={**config.MODEL_OPTIONS, "num_predict": 1},
         )
+        global _loaded
+        _loaded = True
         print(f"Model {config.MODEL} is loaded and ready.")
         return True
     except Exception as exc:
@@ -197,6 +209,7 @@ def Ollama_stop():
 
     Returns True if both models unloaded without errors.
     """
+    global _loaded
     all_ok = True
     # keep_alive=0 tells Ollama "do not keep this model loaded after this call".
     for model_name in (config.MODEL, config.DECISION_MODEL):
@@ -210,9 +223,20 @@ def Ollama_stop():
         except Exception as exc:
             print(f"Warning: could not unload {model_name}: {exc}")
             all_ok = False
+    _loaded = False
     if all_ok:
         print("Ollama models unloaded from memory.")
     return all_ok
+
+
+def _unload_on_exit():
+    """Unload Nova's Ollama models when the Python process finishes."""
+    if _loaded:
+        Ollama_stop()
+
+
+# Runs on normal exit, Ctrl+C, sys.exit(), or an uncaught exception.
+atexit.register(_unload_on_exit)
 
 
 # Lowercase aliases for people who prefer Python snake_case names.

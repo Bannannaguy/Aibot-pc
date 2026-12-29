@@ -1,7 +1,7 @@
-"""Ask Nova one question and print the reply.
+r"""Ask Nova one question and print the reply.
 
 Run:
-    .\.venv\Scripts\python.exe Code/examples/chat_example.py
+    .\.venv\Scripts\python.exe Code\examples\chat_example.py
 """
 
 import sys

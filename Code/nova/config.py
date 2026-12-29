@@ -59,9 +59,11 @@ DECISION_MODEL = os.environ.get("NOVA_DECISION_MODEL", "qwen2.5:0.5b")
 HOST = os.environ.get("NOVA_HOST", os.environ.get("AIBOT_HOST", "127.0.0.1"))
 PORT = int(os.environ.get("NOVA_PORT", os.environ.get("AIBOT_PORT", "8765")))
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
-# -1 means "keep the model loaded in RAM forever" so replies do not wait for
-# Ollama to reload the model on every message.
-KEEP_ALIVE = _parse_keep_alive(os.environ.get("OLLAMA_KEEP_ALIVE", "-1"))
+# -1 means "keep the models loaded in RAM forever" so replies do not wait for
+# Ollama to reload them on every message. Nova sends this on every request,
+# which overrides Ollama's own OLLAMA_KEEP_ALIVE (for example 0s in the shell).
+# Set NOVA_KEEP_ALIVE=0 only if you want models unloaded after each call.
+KEEP_ALIVE = _parse_keep_alive(os.environ.get("NOVA_KEEP_ALIVE", "-1"))
 
 # Keep the prompt (prefix cache) loaded and cap response length for faster
 # time-to-first-token and quicker TTS-friendly replies.

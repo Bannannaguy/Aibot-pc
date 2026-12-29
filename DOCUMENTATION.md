@@ -1,20 +1,36 @@
 # Nova Library Documentation
 
-Nova is a local AI assistant for Windows. You can run it as a web app,
-or import it from your own Python scripts like an Arduino library.
+Nova is a local AI assistant for **Windows**. Run it as a web app, use the
+terminal chat loop, or import it from your own Python scripts like an Arduino
+library.
 
-All of the main functions live in **`Code/server.py`**. The named Arduino-style
+All main functions live in **`Code/server.py`**. The named Arduino-style
 functions say which tool they control:
 
 - `Ollama_*` — chat and model control
 - `Whisper_*` — speech-to-text
 - `Piper_*` — text-to-speech
 
-The examples below use those named functions.
+Shorter aliases (`chat`, `stream_chat`, `speak`, `listen`, `transcribe`, etc.)
+are also provided for compatibility.
 
 ---
 
 ## Quick Start
+
+### Install dependencies
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install httpx ollama piper-tts faster-whisper
+ollama pull gemma4:e4b-it-qat
+ollama pull qwen2.5:0.5b
+```
+
+Place a Piper voice at `voices/glados/glados_piper_medium.onnx` (or set
+`NOVA_VOICE` to another `.onnx` file).
 
 ### Run the web interface
 
@@ -24,7 +40,9 @@ The examples below use those named functions.
 .\.venv\Scripts\python.exe Code\server.py
 ```
 
-Then open `http://127.0.0.1:8765` in a browser.
+Then open `http://127.0.0.1:8765` in a browser. Press **Ctrl+C** to stop; Nova
+unloads its Ollama models on exit. For terminal chat, run
+`.\.venv\Scripts\python.exe Code\main.py --chat`.
 
 ### Use Nova from Python
 
@@ -51,7 +69,7 @@ text = server.Whisper_transcribe(path)     # speech to text with Whisper
 server.Ollama_start()             # start Ollama if needed + load model
 server.Ollama_chat("hello")       # send message, get full reply text
 server.Ollama_stream("hello")     # yield reply pieces as they are written
-server.Ollama_stop()              # unload models from RAM
+server.Ollama_stop()              # unload models from RAM (also automatic on exit)
 
 # Whisper (speech-to-text)
 server.Whisper_start()            # load Whisper model now
@@ -67,14 +85,6 @@ server.Piper_save("hello", "out.wav")  # save WAV without playing
 server.Piper_play("out.wav")      # play an existing WAV
 ```
 
-### Install optional voice packages
-
-Text-to-speech uses **Piper**, and speech-to-text uses **faster-whisper**:
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install httpx ollama piper-tts faster-whisper
-```
-
 ---
 
 ## Library Structure
@@ -85,12 +95,12 @@ Code/
   server.py            <-- import this: all easy functions
   nova/
     config.py          <-- settings and file paths
-    backend.py         <-- main app logic
-    ollama.py          <-- talks to Ollama
+    backend.py         <-- main app logic (chat, memories, mood)
+    ollama.py          <-- Ollama chat, streaming, keep-alive, exit cleanup
     memory.py          <-- saved memories
     mood.py            <-- mood value
-    tts.py             <-- Piper text-to-speech
-    stt.py             <-- Whisper speech-to-text
+    tts.py             <-- Piper text-to-speech + winsound playback
+    stt.py             <-- Whisper speech-to-text + Windows MCI recording
     html_server.py     <-- web routes and static files
     modules/           <-- auto-loaded plug-in modules + templates
   examples/            <-- small example scripts
@@ -99,6 +109,28 @@ Code/
 
 You normally only need `server.py`. The files in `nova/` are the lower-level
 parts that `server.py` uses.
+
+---
+
+## Ollama Model Lifecycle
+
+- **Chat model:** `gemma4:e4b-it-qat` (`NOVA_MODEL`). Streaming chat requests
+  send `{"think": False, "stream": True, "keep_alive": config.KEEP_ALIVE, ...}`,
+  so reasoning output is suppressed and only the reply text is streamed.
+- **Decision model:** `qwen2.5:0.5b` (`NOVA_DECISION_MODEL`) classifies
+  ambiguous memories and computes mood changes in the background.
+- **Staying loaded:** `NOVA_KEEP_ALIVE` defaults to `-1` (sent as a JSON number,
+  meaning "keep loaded forever"). Nova sends this on every request, which
+  overrides Ollama's server-wide `OLLAMA_KEEP_ALIVE` even if it is set to `0s`.
+- **Unloading on exit:** `Code/nova/ollama.py` registers an `atexit` hook and
+  `Code/main.py` / `Code/nova/html_server.py` clean up in `finally` blocks.
+  When the Python process ends (Ctrl+C, normal exit, `sys.exit()`, or an
+  uncaught exception), `Ollama_stop()` sends `keep_alive=0` for both models to
+  release RAM. Ollama itself keeps running. A `_loaded` flag prevents redundant
+  unloads if a script already called `Ollama_stop()`.
+- **Hard kill caveat:** Task Manager *End task* terminates the process without
+  running Python cleanup. Run `ollama stop gemma4:e4b-it-qat` manually in that
+  case.
 
 ---
 
@@ -123,8 +155,9 @@ print(summary)  # {"memories": 3, "mood": 0}
 
 #### `server.Ollama_start(wait_seconds=15)`
 
-Starts Ollama if it is not already running, waits for it to respond, and loads
-the chat model into memory. Returns `True` when ready.
+Starts `ollama serve` if it is not already running, waits for it to respond, and
+preloads the chat model (warm-up with `keep_alive=config.KEEP_ALIVE`). Returns
+`True` when ready, or `False` if Ollama could not start.
 
 ```python
 if server.Ollama_start():
@@ -133,8 +166,8 @@ if server.Ollama_start():
 
 #### `server.Ollama_chat(message)`
 
-Sends one message to Ollama and returns Nova's complete reply as a string.
-Mood and memory updates happen automatically.
+Sends one message to Ollama and returns Nova's complete reply as a string. Mood
+and memory updates happen automatically.
 
 ```python
 reply = server.Ollama_chat("What are you working on today?")
@@ -143,7 +176,8 @@ print(reply)
 
 #### `server.Ollama_stream(message)`
 
-A generator that yields reply text pieces as Ollama writes them.
+A generator that yields reply text pieces as Ollama writes them. This is what
+the web interface uses for its streaming **TRANSMIT** button.
 
 ```python
 for piece in server.Ollama_stream("Tell me a short joke"):
@@ -152,7 +186,9 @@ for piece in server.Ollama_stream("Tell me a short joke"):
 
 #### `server.Ollama_stop()`
 
-Unloads Nova's models from Ollama memory. Ollama itself keeps running.
+Unloads Nova's models from Ollama memory by sending `keep_alive=0` for
+`NOVA_MODEL` and `NOVA_DECISION_MODEL`. Ollama itself keeps running. Nova calls
+this automatically when a script exits, so calling it manually is optional.
 
 ```python
 server.Ollama_stop()
@@ -174,9 +210,6 @@ Returns the current conversation as a list of role/content dictionaries:
 history = server.get_history()
 # [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "..."}]
 ```
-
-The web chat loop uses `server.Ollama_stream()`. Choice of model, host, and
-keep-alive time is controlled by environment variables (see Configuration).
 
 ---
 
@@ -225,8 +258,7 @@ matches = server.find_memories("espresso")
 ### Mood
 
 Mood is a whole number from **-5** (mad) to **+5** (happy) and is saved in
-`Code/mood.json`. Clear insults and praise change it automatically during
-chat.
+`Code/mood.json`. Clear insults and praise change it automatically during chat.
 
 #### `server.get_mood()`
 
@@ -254,7 +286,7 @@ server.change_mood(-1)
 
 #### `server.get_system_prompt()`
 
-Returns the current system prompt text.
+Returns the current system prompt text (from `Code/prompts/system_prompt.txt`).
 
 #### `server.set_system_prompt(text)`
 
@@ -321,7 +353,8 @@ server.Piper_play("output.wav")
 
 #### `server.Whisper_start()`
 
-Loads the Whisper model now instead of on first use. Returns `True` when ready.
+Loads the faster-whisper model now instead of on first use. Returns `True` when
+ready.
 
 ```python
 server.Whisper_start()
@@ -329,7 +362,9 @@ server.Whisper_start()
 
 #### `server.Whisper_record(output_path=None, seconds=5)`
 
-Records from the microphone into a 16 kHz mono WAV file using the built-in Windows MCI API.
+Records from the default Windows microphone into a 16 kHz mono 16-bit WAV file
+using the built-in Windows MCI API (`winmm.dll`). No extra Python audio package
+is required.
 
 With no `output_path`, it saves to `Code/recordings/recording.wav` and returns
 the path.
@@ -428,11 +463,15 @@ try:
     server.Server_serve(web_server)
 except KeyboardInterrupt:
     print("\nShutting down.")
+finally:
     server.Modules_stop()
     server.Server_stop(web_server)
+    server.Ollama_stop()
 ```
 
-`Code/main.py` uses only these Arduino-style `server.py` functions.
+`Code/main.py` uses only these Arduino-style `server.py` functions. The
+`--chat` flag runs `chat_loop()` instead, which also calls `Ollama_stop()` in a
+`finally` block.
 
 #### `server.run()`
 
@@ -452,11 +491,17 @@ Set environment variables before starting Nova:
 | `NOVA_HOST` | `127.0.0.1` | Web server address (`0.0.0.0` for LAN) |
 | `NOVA_PORT` | `8765` | Web server port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
-| `OLLAMA_KEEP_ALIVE` | `-1` | Keep model loaded in RAM |
+| `NOVA_KEEP_ALIVE` | `-1` | Keep models loaded in RAM while Nova runs (`-1` = forever; overrides Ollama's `OLLAMA_KEEP_ALIVE`). Models unload automatically when Nova exits. |
 | `NOVA_VOICE` | `voices/glados/glados_piper_medium.onnx` | Piper voice file |
 | `NOVA_WHISPER_MODEL` | `base` | faster-whisper model size/name |
 | `NOVA_WHISPER_DEVICE` | `cpu` | Whisper device |
 | `NOVA_WHISPER_COMPUTE_TYPE` | `int8` | Whisper speed/memory mode |
+
+`_parse_keep_alive()` sends bare integers (`-1`, `0`, `3600`) as JSON numbers
+and duration strings (`"5m"`, `"24h"`) as strings, matching Ollama's API.
+Setting `NOVA_KEEP_ALIVE=0` unloads models after each request; leave it at `-1`
+to keep them resident. Legacy `AIBOT_MODEL`, `AIBOT_HOST`, and `AIBOT_PORT`
+variables are still accepted.
 
 Example (PowerShell):
 
@@ -464,24 +509,39 @@ Example (PowerShell):
 $env:NOVA_HOST="0.0.0.0"; $env:NOVA_WHISPER_MODEL="tiny.en"; .\.venv\Scripts\python.exe Code\main.py
 ```
 
-Windows PowerShell example:
+---
 
-```powershell
-$env:NOVA_HOST='0.0.0.0'; $env:NOVA_WHISPER_MODEL='tiny.en'; .\.venv\Scripts\python.exe Code\main.py
-```
+## HTTP API
+
+All routes are served by `Code/nova/html_server.py` on `NOVA_HOST:NOVA_PORT`.
+JSON endpoints send `Content-Type: application/json`.
+
+| Method | Path | Body / Result |
+| --- | --- | --- |
+| `GET` | `/` or `/index.html` | Web interface HTML |
+| `GET` | `/style.css`, `/app.js` | Static assets |
+| `GET` | `/api/state` | `model`, `decision_model`, `system_prompt`, `history`, `mood`, `mood_label`, `pending_updates` |
+| `GET` | `/api/mood` | Current mood and label |
+| `GET` | `/api/memories` | `memories` list and `categories` |
+| `POST` | `/api/chat` | `{"message": "..."}` → NDJSON lines `{"delta": "..."}` and a final `{"done": true}` |
+| `POST` | `/api/mood` | `{"mood": 0}` or `{"delta": 1}` → updated mood payload |
+| `POST` | `/api/reset` | `{}` → `{"ok": true}`; clears history only |
+| `POST` | `/api/prompt` | `{"system_prompt": "..."}` → `{"ok": true}`; starts a new session |
+| `POST` | `/api/memories` | `{"text": "...", "category": "..."}` → added flag, category, memory list |
+| `POST` | `/api/memories/delete` | `{"text": "..."}` → deletion result |
+| `POST` | `/api/voice/listen` | Optional `{"seconds": 5}` (1–30) → record + transcribe with Whisper, returns `{"ok": true, "text": "..."}` |
+| `POST` | `/api/voice/speak` | `{"text": "..."}` → speak with Piper, returns `{"ok": true}` |
 
 ---
 
 ## Modules (Plug-ins)
 
-Nova modules are auto-discovered from `Code/nova/modules/`. They are like
-Modulino modules: small files with the same lifecycle.
-
-Files starting with `_` (for example `_template.py`) are templates and are
-ignored. To create a real module:
+Nova modules are auto-discovered from `Code/nova/modules/`. Files starting with
+`_` (for example `_template.py`) are templates and are ignored. To create a
+real module:
 
 ```powershell
-cp Code/nova/modules/_template.py Code/nova/modules/my_module.py
+Copy-Item Code\nova\modules\_template.py Code\nova\modules\my_module.py
 ```
 
 Edit the new file, set `enabled = True`, and restart Nova. A module looks like:
@@ -533,8 +593,11 @@ Ready-to-run scripts live in `Code/examples/`:
 Run one from the project folder:
 
 ```powershell
-.\.venv\Scripts\python.exe Code\examples\\stt_example.py recording.wav
-.\.venv\Scripts\python.exe Code\examples\\arduino_style_example.py
+.\.venv\Scripts\python.exe Code\examples\chat_example.py
+.\.venv\Scripts\python.exe Code\examples\stt_example.py recording.wav
+.\.venv\Scripts\python.exe Code\examples\tts_example.py
+.\.venv\Scripts\python.exe Code\examples\voice_chat_example.py question.wav
+.\.venv\Scripts\python.exe Code\examples\arduino_style_example.py
 ```
 
 ---
@@ -542,13 +605,29 @@ Run one from the project folder:
 ## Troubleshooting
 
 **Piper voice file not found**
-Set `NOVA_VOICE` to the full path of your `.onnx` voice file, or put it at
-`voices/glados/glados_piper_medium.onnx`.
+Set `NOVA_VOICE` to the full path of your `.onnx` voice file (with its matching
+`.onnx.json`), or put it at `voices/glados/glados_piper_medium.onnx`.
 
-**Microphone not working**  
-Check Windows microphone privacy/settings and make sure the default recording device is active.
+**Microphone not working**
+Check Windows microphone privacy/settings and make sure the default recording
+device is selected and enabled. Nova records through the Windows MCI API
+(`winmm.dll`).
 
-**Whisper first run is slow**  
+**Model unloads between messages**
+Check `NOVA_KEEP_ALIVE`. Nova sends `-1` by default to override Ollama's
+`OLLAMA_KEEP_ALIVE`. If Ollama was killed or restarted, run `server.Ollama_start()`
+again.
+
+**Models still loaded after Nova was force-closed**
+A hard kill (Task Manager *End task*) bypasses Python's exit cleanup. Unload
+manually:
+
+```powershell
+ollama stop gemma4:e4b-it-qat
+ollama stop qwen2.5:0.5b
+```
+
+**Whisper first run is slow**
 The first transcription downloads the Whisper model. After that it is cached.
 For a faster/smaller model use:
 
@@ -556,8 +635,8 @@ For a faster/smaller model use:
 $env:NOVA_WHISPER_MODEL="tiny.en"; .\.venv\Scripts\python.exe Code\main.py
 ```
 
-**Ollama connection error**  
-Make sure Ollama is running and the model is pulled:
+**Ollama connection error**
+Make sure Ollama is running and the models are pulled:
 
 ```powershell
 ollama pull gemma4:e4b-it-qat

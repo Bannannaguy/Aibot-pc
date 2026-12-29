@@ -60,21 +60,25 @@ def chat_loop():
     server.Ollama_start()
     server.Whisper_start()
     server.Piper_start()
-    while True:
-        try:
-            if mic_pressed():
-                print("Listening...")
-                text = take_speech()
-            else:
-                text = take_text()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            break
-        if not text:
-            break
-        reply = send_text(text)
-        print_reply(reply)
-        speak_reply(reply)
+    try:
+        while True:
+            try:
+                if mic_pressed():
+                    print("Listening...")
+                    text = take_speech()
+                else:
+                    text = take_text()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not text:
+                break
+            reply = send_text(text)
+            print_reply(reply)
+            speak_reply(reply)
+    finally:
+        # Free Ollama RAM when the chat session ends.
+        server.Ollama_stop()
 
 
 def main():
@@ -97,8 +101,11 @@ def main():
         server.Server_serve(web_server)
     except KeyboardInterrupt:
         print("\nShutting down.")
+    finally:
         server.Modules_stop()
         server.Server_stop(web_server)
+        # Release the chat and decision models from Ollama RAM on exit.
+        server.Ollama_stop()
 
 
 # This check is true only when this file is run directly, not when imported.

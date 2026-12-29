@@ -9,7 +9,7 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-from . import backend, config
+from . import backend, config, ollama
 
 STATIC_DIR = config.STATIC_DIR
 
@@ -232,4 +232,6 @@ def run_server():
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down.")
+    finally:
         server.server_close()
+        ollama.Ollama_stop()

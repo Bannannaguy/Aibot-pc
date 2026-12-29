@@ -52,7 +52,7 @@ def load_model():
 
                 print(f"Loading Whisper model: {config.WHISPER_MODEL}")
                 # First use may download the model into the Hugging Face cache.
-                # device="cpu" is used because a Pi has no NVIDIA GPU.
+                # device="cpu" runs Whisper on the CPU by default.
                 # compute_type="int8" uses less memory and is faster on CPU.
                 _model = WhisperModel(
                     config.WHISPER_MODEL,

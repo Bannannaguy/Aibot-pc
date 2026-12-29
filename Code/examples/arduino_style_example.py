@@ -1,4 +1,4 @@
-"""Arduino-style voice example.
+r"""Arduino-style voice example.
 
 This shows the named functions exactly as you would call them in a script:
     Ollama_start() / Ollama_chat() / Ollama_stop()
@@ -6,7 +6,7 @@ This shows the named functions exactly as you would call them in a script:
     Piper_speak()
 
 Run:
-    .\.venv\Scripts\python.exe Code/examples/arduino_style_example.py
+    .\.venv\Scripts\python.exe Code\examples\arduino_style_example.py
 """
 
 import sys

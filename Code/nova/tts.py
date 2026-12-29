@@ -151,9 +151,9 @@ def speak(text, output_path=None, play=True):
         return path
 
     # No output path: use a temporary file, play it, then delete it so audio
-    # files do not pile up on the SD card.
-    # delete=False is needed because Windows/other tools cannot open an
-    # already-open temp file by name; we delete it ourselves in finally.
+    # files do not pile up on disk.
+    # delete=False is needed because Windows cannot open an already-open temp
+    # file by name; we delete it ourselves in finally.
     temp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
     temp_path = temp.name
     temp.close()

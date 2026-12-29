@@ -1,8 +1,8 @@
-"""Create a WAV file with Piper text-to-speech.
+r"""Create a WAV file with Piper text-to-speech.
 
 Run:
-    .\.venv\Scripts\python.exe Code/examples/tts_example.py
-    .\.venv\Scripts\python.exe Code/examples/tts_example.py "Hello from Nova"
+    .\.venv\Scripts\python.exe Code\examples\tts_example.py
+    .\.venv\Scripts\python.exe Code\examples\tts_example.py "Hello from Nova"
 """
 
 import sys
