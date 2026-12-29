@@ -14,3 +14,4 @@ __pycache__/
 *.pyo
 RELEASE_NOTES.md
 /Code/Human_main.py
+/Code/memories.json
