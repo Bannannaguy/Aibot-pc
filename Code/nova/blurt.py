@@ -17,15 +17,18 @@ import time
 from . import backend, camera, config, mood, ollama, stt, tts
 # Varied triggers so every blurt feels different, not a repeated catchphrase.
 # Varied triggers so every blurt feels different, not a repeated catchphrase.
+# Strictly grounded triggers: prevents the LLM from inventing details about the screen, hardware, or room.
 TEXT_TRIGGERS = (
-    "Make a short, dry, spontaneous observation about hanging out in a workshop.",
-    "Declare a playful, dramatic grudge against an everyday machine like the coffee machine, a printer, or a noisy fan.",
-    "Ask the user one short, playful question about what they are building or thinking about.",
-    "Say something slightly sarcastic or funny about sitting idle with nothing to do.",
-    "Give a brief, offbeat bit of encouragement about today's projects.",
-    "Make a deadpan remark about being a software buddy living on this computer, without inventing details about the PC hardware.",
-    "Invent a quick, silly one-sentence theory about what the user might be up to.",
-    "Make a dry, witty remark comparing yourself to a simple household or shop machine.",
+    "Make a short, dry remark about hanging out in the workshop background with nothing to do. Do not invent details about the room, tools, or computer.",
+    "Declare a petty, dramatic grudge against a common workshop or household machine like a printer, coffee maker, or oscillating fan, treating it like an arch-nemesis.",
+    "Ask one short, curious question about what the user is currently building, fixing, or thinking through.",
+    "Make a deadpan, sarcastic remark about being bored out of your mind waiting for the next task.",
+    "Offer a brief, offbeat piece of encouragement for whatever the user is tackling today.",
+    "Share a quick, absurd one-sentence theory about a random problem the user might be solving right now, without claiming to see their screen or workbench.",
+    "Compare yourself unfavorably to a much simpler workshop tool, like a rubber mallet, a roll of duct tape, or a level.",
+    "Deliver a dry, overly formal status report on your current state of doing absolutely nothing.",
+    "Make a dry, observational joke about the universal workshop struggle of overthinking a simple step or losing a basic tool.",
+    "Ask the user for their practical take on a mundane hypothetical choice, like organizing hardware versus dumping it all in one jar.",
 )
 
 CAMERA_PROMPT = (
