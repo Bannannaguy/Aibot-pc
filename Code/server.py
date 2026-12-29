@@ -147,8 +147,7 @@ def remember(text, category=None):
 
     Args:
         text: The fact to remember.
-        category: Optional one of "short_term", "personal", "preferences",
-                  "routine", "general". If omitted it is auto-classified.
+        category: Optional memory category. If omitted it is auto-classified.
 
     Returns:
         True if a new memory was saved, False if it was empty or a duplicate.

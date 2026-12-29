@@ -129,13 +129,49 @@ MAX_INJECTED_MEMORIES = int(
     os.environ.get("NOVA_MAX_INJECTED_MEMORIES", "6")
 )  # most memories sent with one chat message
 MEMORY_MAX_CHARS = 300  # keeps long messages from bloating the prompt
-MEMORY_CATEGORIES = ("short_term", "personal", "preferences", "routine", "general")
+MEMORY_CATEGORIES = (
+    "short_term",
+    "personal",
+    "preferences",
+    "routine",
+    "projects",
+    "work",
+    "education",
+    "family",
+    "relationships",
+    "pets",
+    "health",
+    "location",
+    "hobbies",
+    "goals",
+    "skills",
+    "technology",
+    "devices",
+    "possessions",
+    "important_dates",
+    "general",
+)
 DEFAULT_MEMORY_CATEGORY = "general"
 MEMORY_CATEGORY_LABELS = {
     "short_term": "short-term",
     "personal": "personal",
     "preferences": "preferences",
     "routine": "routine",
+    "projects": "projects",
+    "work": "work",
+    "education": "education",
+    "family": "family",
+    "relationships": "relationships",
+    "pets": "pets",
+    "health": "health",
+    "location": "location",
+    "hobbies": "hobbies",
+    "goals": "goals",
+    "skills": "skills",
+    "technology": "technology",
+    "devices": "devices",
+    "possessions": "possessions",
+    "important_dates": "important dates",
     "general": "general",
 }
 

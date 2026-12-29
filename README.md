@@ -14,7 +14,7 @@ needed.
 
 - **Local chat** with `gemma4:e4b-it-qat`, streamed as it is generated (`think: False`)
 - **Sci-fi web interface** with mood indicator, voice controls, and memory viewer
-- **Automatic memories** in five categories with rolling 10-entry short-term
+- **Automatic memories** in 20 categories with rolling 10-entry short-term
   and 20-entry general stores, plus fuzzy/synonym-aware recall in chat
 - **Persistent mood** from `-5` (mad) to `+5` (happy) that shapes Nova's tone,
   with fast keyword updates plus background model sentiment classification
@@ -207,8 +207,12 @@ Remove-Item Env:NOVA_HOST
 
 ## Memories
 
-Long-term memories are stored in `Code/memories.json` across five categories:
-`short_term`, `personal`, `preferences`, `routine`, and `general`.
+Long-term memories are stored in `Code/memories.json` across 20 categories:
+`short_term`, `personal`, `preferences`, `routine`, `projects`, `work`,
+`education`, `family`, `relationships`, `pets`, `health`, `location`, `hobbies`,
+`goals`, `skills`, `technology`, `devices`, `possessions`, `important_dates`,
+and `general`. The classifier uses category-specific examples and tolerates
+common misspellings of "favorite" when identifying preferences.
 
 Clear facts (explicit `remember that ...` requests, personal details,
 preferences, routines, tasks, and greetings) are saved immediately with keyword

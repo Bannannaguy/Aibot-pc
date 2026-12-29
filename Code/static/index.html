@@ -117,11 +117,10 @@
       </div>
       <p class="modal-hint">
         Stored in Code/memories.json. Nova automatically saves and classifies
-        lasting facts from chat into five categories: short-term, personal,
-        preferences, routine, and general (the decision model helps with
-        ambiguous messages). Short-term keeps the 10 newest entries and expires
-        the oldest automatically. Relevant memories are pulled into the
-        conversation when matching words appear.
+        lasting facts from chat into 20 categories, including preferences,
+        projects, work, family, pets, hobbies, and technology. Short-term keeps
+        the 10 newest entries and expires the oldest automatically. Relevant
+        memories are pulled into the conversation when matching words appear.
       </p>
       <div class="memory-add">
         <textarea id="memoryInput" class="memory-input" rows="2" placeholder="Add a memory...&#10;e.g. User's dog is named Max"></textarea>
@@ -131,6 +130,21 @@
           <option value="personal">PERSONAL</option>
           <option value="preferences">PREFERENCES</option>
           <option value="routine">ROUTINE</option>
+          <option value="projects">PROJECTS</option>
+          <option value="work">WORK</option>
+          <option value="education">EDUCATION</option>
+          <option value="family">FAMILY</option>
+          <option value="relationships">RELATIONSHIPS</option>
+          <option value="pets">PETS</option>
+          <option value="health">HEALTH</option>
+          <option value="location">LOCATION</option>
+          <option value="hobbies">HOBBIES</option>
+          <option value="goals">GOALS</option>
+          <option value="skills">SKILLS</option>
+          <option value="technology">TECHNOLOGY</option>
+          <option value="devices">DEVICES</option>
+          <option value="possessions">POSSESSIONS</option>
+          <option value="important_dates">IMPORTANT DATES</option>
           <option value="general">GENERAL</option>
         </select>
         <button class="btn primary" id="memoryAdd" type="button">ADD</button>

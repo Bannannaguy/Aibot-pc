@@ -252,8 +252,13 @@ history = server.get_history()
 
 ### Memories
 
-Memories have five categories: `short_term`, `personal`, `preferences`,
-`routine`, and `general`. `short_term` keeps the newest **10** entries
+Memories have 20 categories: `short_term`, `personal`, `preferences`,
+`routine`, `projects`, `work`, `education`, `family`, `relationships`, `pets`,
+`health`, `location`, `hobbies`, `goals`, `skills`, `technology`, `devices`,
+`possessions`, `important_dates`, and `general`. Categories separate common
+facts so preferences, projects, work, family, pets, and interests do not all
+fall into `general`; small spelling mistakes in "favorite" are recognized too.
+`short_term` keeps the newest **10** entries
 (`NOVA_MAX_SHORT_TERM_MEMORIES`) and `general` keeps the newest **20**
 (`NOVA_MAX_GENERAL_MEMORIES`); adding an entry past a category's cap drops the
 oldest entry in that same category (also enforced when loading from disk).

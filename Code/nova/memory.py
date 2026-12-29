@@ -26,6 +26,39 @@ _CATEGORY_ALIASES = {
     "personal": "personal",
     "profile": "personal",
     "identity": "personal",
+    "projects": "projects",
+    "project": "projects",
+    "work": "work",
+    "job": "work",
+    "career": "work",
+    "education": "education",
+    "school": "education",
+    "family": "family",
+    "relationships": "relationships",
+    "relationship": "relationships",
+    "friends": "relationships",
+    "friend": "relationships",
+    "pets": "pets",
+    "pet": "pets",
+    "health": "health",
+    "location": "location",
+    "hobbies": "hobbies",
+    "hobby": "hobbies",
+    "interests": "hobbies",
+    "interest": "hobbies",
+    "goals": "goals",
+    "goal": "goals",
+    "skills": "skills",
+    "skill": "skills",
+    "technology": "technology",
+    "tech": "technology",
+    "devices": "devices",
+    "device": "devices",
+    "possessions": "possessions",
+    "possession": "possessions",
+    "important_dates": "important_dates",
+    "important_date": "important_dates",
+    "dates": "important_dates",
     "preferences": "preferences",
     "preference": "preferences",
     "prefs": "preferences",
@@ -140,7 +173,7 @@ def load_memories():
                     memories.append(
                         {
                             "text": text,
-                            "category": category or guess_memory_category(text),
+                            "category": resolve_memory_category(text, category),
                             "created": str(created) if created else _now_iso(),
                         }
                     )
@@ -241,7 +274,7 @@ def refine_memory_category(text, category):
 
 _SHORT_TERM_HINT_RE = re.compile(
     r"\b(today|tonight|tomorrow|right now|currently|this week|this weekend|"
-    r"remind|reminder|todo|to-do|working on|need to|plan to|planning to|"
+    r"remind|reminder|todo|to-do|need to|plan to|planning to|"
     r"going to|about to)\b",
     re.IGNORECASE,
 )
@@ -254,29 +287,100 @@ _ROUTINE_HINT_RE = re.compile(
 _PREFERENCES_HINT_RE = re.compile(
     r"\b(?:(?:i|we)\s+(?:really\s+|also\s+|just\s+)?"
     r"(?:like|love|hate|dislike|enjoy|prefer|preference)s?\b|"
-    r"(?:my|our)\s+(?:favorite|favourite)\b|"
-    r"(?:i'?m|i am|im)\s+allergic\s+to\b)",
+    r"(?:my|our)\s+(?:favorite|favourite)\b)",
     re.IGNORECASE,
 )
+_CATEGORY_HINTS = {
+    "projects": re.compile(
+        r"\b(?:project|prototype|build(?:ing)?|develop(?:ing|ment)?|"
+        r"design(?:ing)?|coding|programming|working on|making)\b",
+        re.IGNORECASE,
+    ),
+    "work": re.compile(
+        r"\b(?:my job|my career|my employer|my boss|my coworker|my colleague|"
+        r"i work(?:s|ed)? (?:at|as|for|in)|i'?m a (?:nurse|doctor|teacher|"
+        r"engineer|developer|programmer|coder|manager|lawyer|chef|mechanic|"
+        r"technician|scientist|writer|accountant|electrician|welder|pilot|"
+        r"driver|veterinarian|dentist|pharmacist|therapist|firefighter|"
+        r"officer|soldier|freelancer|entrepreneur))\b",
+        re.IGNORECASE,
+    ),
+    "education": re.compile(
+        r"\b(?:school|college|university|stud(?:y|ying|ied)|degree|class|"
+        r"course|student|graduat(?:e|ed|ing)|major(?:ing)? in)\b",
+        re.IGNORECASE,
+    ),
+    "family": re.compile(
+        r"\b(?:family|wife|husband|spouse|son|daughter|kids?|children|"
+        r"brothers?|sisters?|siblings?|mom|moms|mother|dad|dads|father|"
+        r"parents?|grandparents?|grandma|grandpa|cousins?|aunt|uncle)\b",
+        re.IGNORECASE,
+    ),
+    "relationships": re.compile(
+        r"\b(?:friends?|partner|girlfriend|boyfriend|fiancee?|dating|"
+        r"married|engaged|relationship)\b",
+        re.IGNORECASE,
+    ),
+    "pets": re.compile(
+        r"\b(?:dogs?|cats?|pets?|pupp(?:y|ies)|kittens?|birds?|fish|"
+        r"hamsters?|rabbits?|reptiles?)\b",
+        re.IGNORECASE,
+    ),
+    "health": re.compile(
+        r"\b(?:health|allerg(?:y|ies|ic)|medications?|medicine|diagnos(?:is|ed)|"
+        r"disabilit(?:y|ies)|condition|therapy|therapist|medical)\b",
+        re.IGNORECASE,
+    ),
+    "location": re.compile(
+        r"\b(?:live[sd]? in|i'?m from|i am from|moved to|based in|born in|"
+        r"hometown|city|town|state|country|neighborhood)\b",
+        re.IGNORECASE,
+    ),
+    "hobbies": re.compile(
+        r"\b(?:hobbies|hobby|pastime|pastimes|gaming|video games|"
+        r"reading|fishing|hiking|cooking|gardening|photography|"
+        r"playing music|playing guitar|sports|skateboarding|painting)\b",
+        re.IGNORECASE,
+    ),
+    "goals": re.compile(
+        r"\b(?:goal|goals|dream|dreams|aspiration|aspirations|"
+        r"aim(?:ing)? to|hope to|want to become|working toward|"
+        r"trying to become)\b",
+        re.IGNORECASE,
+    ),
+    "skills": re.compile(
+        r"\b(?:skill|skills|good at|know how to|experienced in|"
+        r"experience with|fluent in|certified in|expert at|"
+        r"learning to)\b",
+        re.IGNORECASE,
+    ),
+    "technology": re.compile(
+        r"\b(?:technology|tech|software|programming language|"
+        r"artificial intelligence|machine learning|python|javascript|"
+        r"arduino|ollama|windows|linux|android|ios)\b",
+        re.IGNORECASE,
+    ),
+    "devices": re.compile(
+        r"\b(?:laptop|computer|desktop|pc|phone|smartphone|tablet|"
+        r"console| xbox|playstation|switch|gpu|graphics card|"
+        r"microphone|webcam|printer)\b",
+        re.IGNORECASE,
+    ),
+    "possessions": re.compile(
+        r"\b(?:i own|i bought|i have a|my (?:car|truck|bike|bicycle|"
+        r"house|home|apartment|tool|tools|collection|camera|"
+        r"console|computer|laptop|phone))\b",
+        re.IGNORECASE,
+    ),
+    "important_dates": re.compile(
+        r"\b(?:birthday|anniversary|holiday|important date|"
+        r"born on|graduation date|due date)\b",
+        re.IGNORECASE,
+    ),
+}
 _PERSONAL_HINT_RE = re.compile(
-    r"\b(?:my name is|i'?m named|i am named|i'?m called|i am called)\b|"
-    r"\b(?:live[sd]? in|i'?m from|i am from|moved to|born in|born on)\b|"
-    r"\b(?:my|our)\s+(?:birthday|age|job|wife|husband|partner|girlfriend|"
-    r"boyfriend|son|daughter|kids?|child|children|dogs?|cats?|pets?|family|"
-    r"brothers?|sisters?|moms?|dads?|mother|father|health|allergy|medication)\b|"
-    r"\b(?:wife|husband|partner|girlfriend|boyfriend|son|daughter|kids?|"
-    r"child|children|dogs?|cats?|pets?|family|brothers?|sisters?|moms?|dads?|"
-    r"mother|father)\b.*\b(?:is|are|was|were|has|have|had)\b|"
-    r"\b(?:i|we)\s+(?:have|had|own)\s+(?:a\s+|an\s+|two\s+|three\s+)?"
-    r"(?:dogs?|cats?|pets?|kids?|child|children|sons?|daughters?|wife|husband|"
-    r"partner|girlfriend|boyfriend|brothers?|sisters?)\b|"
-    r"\b(?:i|we)\s+work(?:s)?\s+(?:at|as|for|in)\b|"
-    r"\b(?:i am|i'?m|im)\s+(?:a|an)\s+(?:nurse|doctor|teacher|engineer|"
-    r"developer|programmer|coder|student|artist|designer|manager|lawyer|chef|"
-    r"mechanic|technician|scientist|musician|writer|accountant|electrician|"
-    r"welder|pilot|driver|veterinarian|dentist|pharmacist|therapist|"
-    r"firefighter|officer|soldier|retired|freelancer|entrepreneur)\b|"
-    r"\byears old\b",
+    r"\b(?:my name is|i'?m named|i am named|i'?m called|i am called|"
+    r"my age is|i am \d+|i'?m \d+|years old|my pronouns are)\b",
     re.IGNORECASE,
 )
 
@@ -302,8 +406,18 @@ def guess_memory_category(text):
         return "short_term"
     if _ROUTINE_HINT_RE.search(lower):
         return "routine"
-    if _PREFERENCES_HINT_RE.search(lower):
+    if _CATEGORY_HINTS["hobbies"].search(lower):
+        return "hobbies"
+    if _PREFERENCES_HINT_RE.search(lower) or any(
+        word == "faviort"
+        or _fuzzy_close(word, "favorite")
+        or _fuzzy_close(word, "favourite")
+        for word in _WORD_RE.findall(lower)
+    ):
         return "preferences"
+    for category, pattern in _CATEGORY_HINTS.items():
+        if pattern.search(lower):
+            return category
     if _PERSONAL_HINT_RE.search(lower):
         return "personal"
     return config.DEFAULT_MEMORY_CATEGORY
@@ -311,8 +425,9 @@ def guess_memory_category(text):
 
 _CATEGORY_SIGNAL_RES = {
     "short_term": _SHORT_TERM_HINT_RE,
-    "routine": _ROUTINE_HINT_RE,
     "preferences": _PREFERENCES_HINT_RE,
+    "routine": _ROUTINE_HINT_RE,
+    **_CATEGORY_HINTS,
     "personal": _PERSONAL_HINT_RE,
 }
 
@@ -627,32 +742,51 @@ DECISION_SYSTEM_PROMPT = (
     "Decide if the user's latest message contains a lasting fact about the "
     "user worth remembering.\n"
     "Reply with JSON only: {\"save\": true/false, \"category\": "
-    "\"short_term|personal|preferences|routine|general\"}.\n"
-    "save=true only for lasting facts, preferences, routines, personal "
-    "details, or current tasks/plans about the user. save=false for questions, "
+    "\"short_term|personal|preferences|routine|projects|work|education|"
+    "family|relationships|pets|health|location|hobbies|goals|skills|"
+    "technology|devices|possessions|important_dates|general\"}.\n"
+    "save=true only for lasting user facts such as preferences, routines, "
+    "projects, work, education, family, relationships, pets, health, hobbies, "
+    "goals, skills, technology, or current tasks/plans. save=false for questions, "
     "commands, greetings, thanks, compliments, insults, or small talk.\n"
-    "category: short_term=current task, plan, or greeting today/soon; personal=name, "
-    "age, location, family, pets, job, health; preferences=likes, dislikes, "
-    "favorites; routine=recurring habits or schedules; general=other lasting "
-    "fact.\n"
+    "Choose the narrowest matching category. Categories: short_term=temporary "
+    "task or near-term plan; personal=name, age, or identity; "
+    "preferences=likes, dislikes, favorites (including misspellings); "
+    "routine=recurring habits; projects=things being built or developed; "
+    "work=job or career; education=school or learning; family=relatives; "
+    "relationships=friends or partners; pets=animals owned; health=medical "
+    "facts; location=where the user lives or is from; hobbies=leisure "
+    "activities; goals=long-term aims; skills=abilities; technology=software "
+    "or technical interests; devices=computers, phones, and hardware; "
+    "possessions=other owned items; important_dates=birthdays and anniversaries; "
+    "general=lasting fact that truly fits none of these.\n"
+    "A misspelled word such as 'faverit' or 'faviort' still means favorite "
+    "and belongs in preferences.\n"
     "When unsure, use save=false."
 )
 
 CATEGORY_SYSTEM_PROMPT = (
-    "Classify the memory into one category: short_term, personal, preferences, "
-    "routine, or general.\n"
-    "short_term = temporary task, plan, or greeting happening today/soon.\n"
-    "personal = identity details: name, age, location, family, pets, job, health.\n"
-    "preferences = likes, dislikes, favorites.\n"
-    "routine = recurring habits or schedule.\n"
-    "general = any other fact that does not fit the above.\n"
-    "Use general unless the text clearly matches another category.\n"
+    "Classify the memory into exactly one category. Choose the narrowest fit; "
+    "do not use general when a category below fits.\n"
+    "short_term=temporary task or near-term plan; personal=name, age, identity; "
+    "preferences=likes, dislikes, favorites; routine=recurring habits; "
+    "projects=things being built or developed; work=job or career; "
+    "education=school or learning; family=relatives; relationships=friends or "
+    "partners; pets=animals; health=medical facts; location=where someone "
+    "lives or is from; hobbies=leisure activities; goals=long-term aims; "
+    "skills=abilities; technology=software or technical interests; "
+    "devices=computers, phones, and hardware; possessions=other owned items; "
+    "important_dates=birthdays and anniversaries; general=lasting facts that "
+    "truly fit none of these.\n"
+    "Spelling errors do not change meaning: 'faverit' and 'faviort' mean "
+    "favorite and belong in preferences.\n"
     "Reply with JSON only: {\"category\": \"...\"}\n"
     "Examples:\n"
-    "\"my dog is named Max\" -> {\"category\": \"personal\"}\n"
+    "\"my dog is named Max\" -> {\"category\": \"pets\"}\n"
     "\"i like pizza\" -> {\"category\": \"preferences\"}\n"
     "\"i go to the gym every morning\" -> {\"category\": \"routine\"}\n"
-    "\"remind me to buy milk today\" -> {\"category\": \"short_term\"}\n"
+    "\"my faverit color is blue\" -> {\"category\": \"preferences\"}\n"
+    "\"i am building a robot\" -> {\"category\": \"projects\"}\n"
     "\"petg is strong plastic\" -> {\"category\": \"general\"}"
 )
 
