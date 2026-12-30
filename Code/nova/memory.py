@@ -162,19 +162,27 @@ def load_memories():
                 # current dictionary format instead of crashing.
                 if isinstance(item, str):
                     text, created, category = item, None, None
+                    perspective = None
                 elif isinstance(item, dict):
                     text = str(item.get("text", ""))
                     created = item.get("created")
                     category = normalize_category(item.get("category"))
+                    perspective = item.get("perspective")
                 else:
                     continue
                 text = " ".join(text.split()).strip()[: config.MEMORY_MAX_CHARS]
                 if text:
+                    if perspective != "nova":
+                        category = resolve_memory_category(text, category)
+                        text = normalize_memory_perspective(text)
+                    else:
+                        category = category or guess_memory_category(text)
                     memories.append(
                         {
                             "text": text,
-                            "category": resolve_memory_category(text, category),
+                            "category": category,
                             "created": str(created) if created else _now_iso(),
+                            "perspective": "nova",
                         }
                     )
     except FileNotFoundError:
@@ -192,7 +200,10 @@ def load_memories():
 
 def list_memories():
     with _lock:
-        return [dict(m) for m in _memories]
+        return [
+            {key: value for key, value in memory.items() if key != "perspective"}
+            for memory in _memories
+        ]
 
 
 def categories_payload():
@@ -202,7 +213,7 @@ def categories_payload():
     ]
 
 
-def add_memory(text, category=None):
+def add_memory(text, category=None, perspective="user"):
     """Add one memory, skip duplicates, and enforce per-category limits.
 
     Short-term keeps the newest 10; general keeps the newest 20 (oldest of
@@ -213,15 +224,22 @@ def add_memory(text, category=None):
     if not text:
         return False
     text = text[: config.MEMORY_MAX_CHARS].rstrip()
-    # If no category was supplied, guess one from keywords.
+    # Classify the original wording before converting it into Nova's POV.
     category = normalize_category(category) or guess_memory_category(text)
+    if perspective != "nova":
+        text = normalize_memory_perspective(text)
     key = text.casefold()  # case-insensitive duplicate check
     removed = []
     with _lock:
         if any(m["text"].casefold() == key for m in _memories):
             return False
         _memories.append(
-            {"text": text, "category": category, "created": _now_iso()}
+            {
+                "text": text,
+                "category": category,
+                "created": _now_iso(),
+                "perspective": "nova",
+            }
         )
         trimmed, removed = _trim_memories(_memories)
         _memories[:] = trimmed[-config.MAX_MEMORIES :]
@@ -236,10 +254,13 @@ def add_memory(text, category=None):
 
 
 def delete_memory(text):
-    key = " ".join(str(text).split()).strip().casefold()
-    if not key:
+    original = " ".join(str(text).split()).strip()
+    if not original:
         return False
+    key = original.casefold()
     with _lock:
+        if not any(m["text"].casefold() == key for m in _memories):
+            key = normalize_memory_perspective(original).casefold()
         before = len(_memories)
         _memories[:] = [m for m in _memories if m["text"].casefold() != key]
         changed = len(_memories) != before
@@ -846,6 +867,105 @@ def clean_memory_text(text):
     return text[: config.MEMORY_MAX_CHARS].rstrip()
 
 
+def _match_case(match, replacement):
+    if match.group(0)[:1].isupper():
+        return replacement[:1].upper() + replacement[1:]
+    return replacement
+
+
+def _third_person_verb(verb):
+    lower = verb.casefold()
+    irregular = {"am": "is", "are": "is", "have": "has", "do": "does", "go": "goes"}
+    if lower in irregular:
+        return irregular[lower]
+    if lower.endswith("ed") or lower in {
+        "became", "began", "bought", "brought", "built", "came", "caught",
+        "chose", "did", "drank", "drove", "ate", "felt", "found", "gave",
+        "got", "grew", "had", "heard", "held", "kept", "knew", "left",
+        "lost", "made", "met", "read", "ran", "said", "saw", "sent",
+        "slept", "spoke", "stood", "taught", "thought", "told", "took",
+        "wore", "went", "won", "wrote",
+    }:
+        return verb
+    if len(lower) > 1 and lower.endswith("y") and lower[-2] not in "aeiou":
+        return verb[:-1] + ("IES" if verb.isupper() else "ies")
+    if lower.endswith(("s", "x", "z", "ch", "sh", "o")):
+        return verb + ("ES" if verb.isupper() else "es")
+    return verb + ("S" if verb.isupper() else "s")
+
+
+_NOVA_OBJECT_YOU_RE = re.compile(
+    r"\b((?:love|like|hate|adore|know|see|hear|tell|ask|help|remember|"
+    r"call|visit|trust|support|follow|watch|meet|give|show|send|teach|"
+    r"thank|miss|need|want)(?:s|ed|d)?|with|to|for|about|of|from|at|by)\s+you\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_memory_perspective(text):
+    """Write user-authored memories from Nova's point of view.
+
+    First-person user facts become explicitly about the user; second-person
+    references to Nova become first-person Nova facts.
+    """
+    text = clean_memory_text(text)
+    replacements = (
+        (r"\bI(?:'m| am)\b", "The user is"),
+        (r"\bI(?:'ve| have)\b", "The user has"),
+        (r"\bI(?:'ll| will)\b", "The user will"),
+        (r"\bI(?:'d| would)\b", "The user would"),
+        (r"\bI do\b", "The user does"),
+        (r"\bI don't\b", "The user doesn't"),
+        (r"\bI can't\b", "The user can't"),
+        (r"\bI won't\b", "The user won't"),
+        (r"\bI didn't\b", "The user didn't"),
+        (r"\bI was\b", "The user was"),
+        (r"\bI can\b", "The user can"),
+        (r"\bI should\b", "The user should"),
+        (r"\bI could\b", "The user could"),
+        (r"\bI\s+([a-z]+)\b", None),
+        (r"\bI\b", "The user"),
+        (r"\bmyself\b", "themself"),
+        (r"\bmine\b", "the user's"),
+        (r"\bmy\b", "the user's"),
+        (r"\bme\b", "the user"),
+        (r"\b(?:you are|you're)\b", "I am"),
+        (r"\b(?:you've|you have)\b", "I have"),
+        (r"\byou will\b|\byou'll\b", "I will"),
+        (r"\byou would\b|\byou'd\b", "I would"),
+        (r"\byou do\b", "I do"),
+        (r"\byou don't\b", "I don't"),
+        (r"\byou can\b", "I can"),
+        (r"\byou should\b", "I should"),
+        (r"\byou could\b", "I could"),
+        (r"\byou were\b", "I was"),
+        (r"\byourself\b", "myself"),
+        (r"\byours\b", "mine"),
+        (r"\byour\b", "my"),
+    )
+    for pattern, replacement in replacements:
+        compiled = re.compile(pattern, re.IGNORECASE)
+        if replacement is None:
+            text = compiled.sub(
+                lambda match: _match_case(
+                    match,
+                    "The user " + _third_person_verb(match.group(1)),
+                ),
+                text,
+            )
+        else:
+            text = compiled.sub(
+                lambda match, value=replacement: _match_case(match, value),
+                text,
+            )
+
+    text = _NOVA_OBJECT_YOU_RE.sub(
+        lambda match: f"{match.group(1)} me", text
+    )
+    text = re.sub(r"\byou\b", "I", text, flags=re.IGNORECASE)
+    return text[: config.MEMORY_MAX_CHARS].rstrip()
+
+
 def _is_skippable_message(text):
     """Return True when a message clearly should not become a memory."""
     stripped = str(text).strip()
@@ -1010,7 +1130,11 @@ def process_turn_memories(user_text, recent_messages, tagged_facts=()):
                 and decision["text"].casefold() == fact.casefold()
             ):
                 continue
-            add_memory(clean_memory_text(fact), classify_memory_category(fact))
+            add_memory(
+                clean_memory_text(fact),
+                classify_memory_category(fact),
+                perspective="nova",
+            )
     except Exception as exc:
         # Memory errors should never crash the chat request.
         print(f"Warning: memory processing failed: {exc}")
@@ -1042,7 +1166,11 @@ def filter_reply_chunk(buffer, delta="", flush=False, on_fact=None):
                 # Caller (backend) collects the fact for later processing.
                 on_fact(fact)
             else:
-                add_memory(clean_memory_text(fact), classify_memory_category(fact))
+                add_memory(
+                    clean_memory_text(fact),
+                    classify_memory_category(fact),
+                    perspective="nova",
+                )
         # Cut the tag out of the text shown to the user.
         buffer = buffer[: match.start()] + buffer[match.end() :]
 

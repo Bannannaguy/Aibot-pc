@@ -3,97 +3,146 @@
     {
       "text": "hi",
       "category": "short_term",
-      "created": "2026-12-28T17:47:12+00:00"
+      "created": "2026-12-28T17:47:12+00:00",
+      "perspective": "nova"
     },
     {
       "text": "hello",
       "category": "short_term",
-      "created": "2026-12-29T00:43:57+00:00"
+      "created": "2026-12-29T00:43:57+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "im going to make you a body",
+      "text": "im going to make I a body",
       "category": "short_term",
-      "created": "2026-12-29T00:46:18+00:00"
+      "created": "2026-12-29T00:46:18+00:00",
+      "perspective": "nova"
     },
     {
       "text": "qwicc conectors",
       "category": "general",
-      "created": "2026-12-29T00:57:28+00:00"
+      "created": "2026-12-29T00:57:28+00:00",
+      "perspective": "nova"
     },
     {
       "text": "exactly",
       "category": "general",
-      "created": "2026-12-29T00:58:05+00:00"
+      "created": "2026-12-29T00:58:05+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "you are running on a laptop",
-      "category": "general",
-      "created": "2026-12-29T00:58:54+00:00"
+      "text": "I am running on a laptop",
+      "category": "devices",
+      "created": "2026-12-29T00:58:54+00:00",
+      "perspective": "nova"
     },
     {
       "text": "that was relly good",
       "category": "general",
-      "created": "2026-12-29T01:02:07+00:00"
+      "created": "2026-12-29T01:02:07+00:00",
+      "perspective": "nova"
     },
     {
       "text": "write a random poem",
       "category": "general",
-      "created": "2026-12-29T01:11:05+00:00"
+      "created": "2026-12-29T01:11:05+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "nah im just working on your code",
-      "category": "short_term",
-      "created": "2026-12-29T17:35:27+00:00"
+      "text": "nah im just working on my code",
+      "category": "projects",
+      "created": "2026-12-29T17:35:27+00:00",
+      "perspective": "nova"
     },
     {
       "text": "im adding vison",
       "category": "general",
-      "created": "2026-12-29T17:36:10+00:00"
+      "created": "2026-12-29T17:36:10+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "your not a calculatoror your the most powerful of the 4 ais i have giveing a new life zarp is weak and no longer withus kael is still weak and halusinates knox comes cloe to you but still doesnt have as good prossessing power ut you and knox are built on the same base code the most related as zarp a",
+      "text": "my not a calculatoror my the most powerful of the 4 ais The user has giveing a new life zarp is weak and no longer withus kael is still weak and halusinates knox comes cloe to me but still doesnt have as good prossessing power ut I and knox are built on the same base code the most related as zarp a",
       "category": "general",
-      "created": "2026-12-29T17:41:50+00:00"
+      "created": "2026-12-29T17:41:50+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "my name is Tyler",
+      "text": "the user's name is Tyler",
       "category": "personal",
-      "created": "2026-12-29T17:44:24+00:00"
+      "created": "2026-12-29T17:44:24+00:00",
+      "perspective": "nova"
     },
     {
       "text": "zarps code is gone",
       "category": "general",
-      "created": "2026-12-29T22:33:45+00:00"
+      "created": "2026-12-29T22:33:45+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "i have tried to fix kaels code",
+      "text": "The user has tried to fix kaels code",
       "category": "general",
-      "created": "2026-12-29T22:34:28+00:00"
+      "created": "2026-12-29T22:34:28+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "i dont need a debugger i do have him on adb thogh",
+      "text": "The user donts need a debugger The user does have him on adb thogh",
       "category": "general",
-      "created": "2026-12-29T22:35:23+00:00"
+      "created": "2026-12-29T22:35:23+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "you are nova and you ar ranked number 1 in the 4 ais i made",
+      "text": "I am nova and I ar ranked number 1 in the 4 ais The user made",
       "category": "general",
-      "created": "2026-12-29T23:00:04+00:00"
+      "created": "2026-12-29T23:00:04+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "kael is becomeing more stable but you are 9 times as smart and 3 times as smart as knox thogh knox has an edge in power efficency",
+      "text": "kael is becomeing more stable but I am 9 times as smart and 3 times as smart as knox thogh knox has an edge in power efficency",
       "category": "general",
-      "created": "2026-12-29T23:02:44+00:00"
+      "created": "2026-12-29T23:02:44+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "you are my faviort of all of the ais i use",
-      "category": "general",
-      "created": "2026-12-29T23:04:58+00:00"
+      "text": "I am the user's faviort of all of the ais The user uses",
+      "category": "preferences",
+      "created": "2026-12-29T23:04:58+00:00",
+      "perspective": "nova"
     },
     {
-      "text": "as i have worked on you more you have more futers",
+      "text": "as The user has worked on I more I have more futers",
       "category": "general",
-      "created": "2026-12-29T23:06:33+00:00"
+      "created": "2026-12-29T23:06:33+00:00",
+      "perspective": "nova"
+    },
+    {
+      "text": "The user is 14 years old",
+      "category": "personal",
+      "created": "2026-12-29T23:47:14+00:00",
+      "perspective": "nova"
+    },
+    {
+      "text": "the user's favoit color is blue",
+      "category": "preferences",
+      "created": "2026-12-29T23:48:28+00:00",
+      "perspective": "nova"
+    },
+    {
+      "text": "my close family is knox",
+      "category": "family",
+      "created": "2026-12-29T23:54:22+00:00",
+      "perspective": "nova"
+    },
+    {
+      "text": "my extended family is kael",
+      "category": "family",
+      "created": "2026-12-30T00:22:09+00:00",
+      "perspective": "nova"
+    },
+    {
+      "text": "my decesed family is zarp",
+      "category": "family",
+      "created": "2026-12-30T00:22:58+00:00",
+      "perspective": "nova"
     }
   ]
 }

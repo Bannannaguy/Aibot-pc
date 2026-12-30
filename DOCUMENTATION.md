@@ -258,6 +258,9 @@ Memories have 20 categories: `short_term`, `personal`, `preferences`,
 `possessions`, `important_dates`, and `general`. Categories separate common
 facts so preferences, projects, work, family, pets, and interests do not all
 fall into `general`; small spelling mistakes in "favorite" are recognized too.
+Memories use Nova's point of view: facts about Nova use `I`/`my`, while
+first-person facts from the user are rewritten as `the user` facts (for
+example, "my family is Knox" becomes "the user's family is Knox").
 `short_term` keeps the newest **10** entries
 (`NOVA_MAX_SHORT_TERM_MEMORIES`) and `general` keeps the newest **20**
 (`NOVA_MAX_GENERAL_MEMORIES`); adding an entry past a category's cap drops the
