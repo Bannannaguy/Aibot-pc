@@ -13,7 +13,7 @@ Modules:
 """
 
 # Package version number (shown to humans; not used to control behavior).
-__version__ = "1.0.0"
+__version__ = "1.2.5"
 
 # __all__ lists the names exported when someone writes `from nova import *`.
 __all__ = [

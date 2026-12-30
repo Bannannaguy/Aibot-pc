@@ -1,4 +1,4 @@
-# Aibot-pc — Nova v1.0.0
+# Aibot-pc — Nova v1.2.5
 
 Nova is a local AI workshop companion for **Windows**. It runs on your own PC
 with [Ollama](https://ollama.com/), faster-whisper, and Piper: chat through a
